@@ -2,7 +2,8 @@
 // Pure arithmetic over the game state; no drawing, no input here.
 
 import {
-  BUILDING_TYPES, COOK_WAGE, DAILY_RENT, GOAL_NET_WORTH, MARKET_LABELS,
+  BUILDING_TYPES, COOK_WAGE, COVERAGE_FREE_PLOTS, COVERAGE_MAX_BONUS,
+  COVERAGE_PER_PLOT, DAILY_RENT, GOAL_NET_WORTH, MARKET_LABELS,
   MARKET_PLENTIFUL_MULT, MARKET_SCARCE_MULT, MAX_LEVEL, PRICE_TIERS,
   QUEUE_PATIENCE, RENT_PER_BUILDING, REP_PER_STAR_PRICE, SELL_REFUND,
   SYNERGY_BONUS, SYNERGY_CENTER_BONUS, SYNERGY_PAIRS, UPGRADE_COST_MULT,
@@ -83,6 +84,18 @@ export function serveSeconds(building) {
 // Serving spots: base spots plus one per waiter.
 export function servingSpots(building) {
   return BUILDING_TYPES[building.type].spots + building.waiters;
+}
+
+// Bustling street (fix round 6): how much extra foot traffic the
+// street draws from its coverage — +3% spawn rate per occupied plot
+// beyond the 6th, capped at +18% when all 12 plots are open. A street
+// with 6 or fewer stalls draws no bonus, so the first stalls cost the
+// same as ever and the bonus only rewards expanding past the core.
+export function coverageBonus(state) {
+  let open = 0;
+  for (const b of state.buildings) if (b) open++;
+  const extra = Math.max(0, open - COVERAGE_FREE_PLOTS);
+  return Math.min(COVERAGE_MAX_BONUS, extra * COVERAGE_PER_PLOT);
 }
 
 // Cost to raise this building one level (null when already maxed).

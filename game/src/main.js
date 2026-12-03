@@ -6,7 +6,7 @@ import {
   DAY_SECONDS, GOAL_NET_WORTH, MAX_DAYS, RELOCATE_COST, SPAWN_INTERVAL,
   START_MONEY, START_REP, makeRng, money, plotRect,
 } from './config.js';
-import { closeDay, ingredientCost, netWorth, newDayLedger, recordSale, salePrice } from './economy.js';
+import { closeDay, coverageBonus, ingredientCost, netWorth, newDayLedger, recordSale, salePrice } from './economy.js';
 import {
   buyBuilding, hireStaff, relocateBuilding, seatCustomer, sellBuilding,
   setPriceTier, tickServing, upgradeBuilding,
@@ -278,10 +278,12 @@ function update(dt) {
     return;
   }
 
-  // Foot traffic: condition, reputation and time of day shape the flow.
+  // Foot traffic: condition, reputation, time of day and street
+  // coverage shape the flow. A bustling street (7+ occupied plots)
+  // draws up to +18% more walkers, so expanding pays, not just stacking.
   const traffic = trafficMultiplier(state.condition);
   const repBonus = 1 + (state.rep - 1) * 0.1;
-  const interval = SPAWN_INTERVAL / traffic / repBonus;
+  const interval = SPAWN_INTERVAL / traffic / repBonus / (1 + coverageBonus(state));
   state.spawnTimer -= scaled;
   if (state.spawnTimer <= 0) {
     state.spawnTimer = interval * (0.7 + state.rng() * 0.6);
@@ -430,12 +432,17 @@ function applyShot() {
     return;
   }
   if (shot === 'panel') {
-    // Restaged at Day 15, net worth $6,300 — 63% of the $10,000 goal
-    // (money $1,500 + sell value $4,800) — mid-run, not nearly won.
+    // Restaged at Day 15, net worth $4,300 — 43% of the $10,000 goal
+    // (money $710 + sell value $3,590) — mid-run, not nearly won.
+    // The street is FULLER than round 5's 6 buildings: 8 plots open,
+    // and the count is honest — the sim's sensible (rush-tiered) run
+    // has 6–10 buildings on Day 15 across seeds (seed 3: 10, seed 5: 7,
+    // seed 7: 6, seed 11: 10; worth 35–44%). 8 plots open means the
+    // bustling-street bonus is live: +6% traffic, shown in the HUD.
     // Evening (18:00) so the EVENING DINNER RUSH tag shows by the clock.
     startGame();
     state.day = 15;
-    state.money = 1500;
+    state.money = 710;
     state.timeOfDay = 0.75;
     state.rep = 4.1;
     state.condition = 'critic';
@@ -446,27 +453,34 @@ function applyShot() {
     buildForShot(0, 'coffee', 2, 1, 0);
     buildForShot(1, 'noodle', 2, 1, 1);
     buildForShot(2, 'bakery', 2, 1, 1);
+    buildForShot(3, 'coffee', 1, 0, 0);
+    buildForShot(5, 'noodle', 1, 0, 0);
     buildForShot(6, 'resto', 2, 1, 2);
-    buildForShot(7, 'bakery', 3, 1, 2);
-    buildForShot(8, 'resto', 1, 0, 1);
+    buildForShot(7, 'bakery', 2, 1, 2);
+    buildForShot(9, 'noodle', 1, 0, 0);
     // Plot 6's resto sits next to plot 7's bakery (same row): the
     // Evening Pair synergy is live at 18:00, so the open panel shows
     // the price toggle, the MAXED staff labels AND the synergy line.
+    // Sell values: coffee L2 $100, noodle L2 $250, bakery L2 $625,
+    // coffee L1 $40, noodle L1 $100, resto L2 $1,750, bakery L2 $625,
+    // noodle L1 $100 — $3,590 in all, + $710 cash = $4,300 (43%).
     state.buildings[0].earnedToday = 74;
     state.buildings[1].earnedToday = 162;
     state.buildings[2].earnedToday = 126;
+    state.buildings[3].earnedToday = 38;
+    state.buildings[5].earnedToday = 52;
     state.buildings[6].earnedToday = 405;
-    state.buildings[7].earnedToday = 216;
-    state.buildings[8].earnedToday = 225;
-    state.todayIncome = 1208;
-    state.todayServed = 47;
+    state.buildings[7].earnedToday = 188;
+    state.buildings[9].earnedToday = 47;
+    state.todayIncome = 1092;
+    state.todayServed = 44;
     state.todayLost = 1;
     seatShotCustomer('dinner', 6, 0, 0.5);
     seatShotCustomer('dinner', 6, 1, 0.75);
     seatShotCustomer('dinner', 6, 2, 0.3);
     seatShotCustomer('bread', 7, 0, 0.4);
     seatShotCustomer('bread', 7, 1, 0.85);
-    seatShotCustomer('dinner', 8, 0, 0.6);
+    seatShotCustomer('noodle', 1, 0, 0.6);
     // The critic VIP, walking in with a gold ring — in the lane above
     // the open panel, never behind it, and clear of the other walkers
     // (the last one stops at x 1020; the VIP strolls in at 1150).

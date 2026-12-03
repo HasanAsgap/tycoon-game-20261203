@@ -30,6 +30,12 @@ export const REP_CRITIC_BAD = -0.5;
 
 // Customer flow.
 export const SPAWN_INTERVAL = 2.85; // seconds between spawns at rep 3, normal day
+// Bustling street (fix round 6): a fuller street draws more walkers.
+// Each occupied plot beyond the 6th grants +3% customer spawn rate
+// (cap +18% at 12 plots), so expanding beats pure vertical stacking.
+export const COVERAGE_FREE_PLOTS = 6;
+export const COVERAGE_PER_PLOT = 0.03;
+export const COVERAGE_MAX_BONUS = 0.18;
 export const QUEUE_PATIENCE = 9; // seconds a customer waits before leaving
 export const MAX_QUEUE_PER_BUILDING = 2;
 export const WALK_SPEED = 55; // pixels per second on the road
@@ -79,6 +85,15 @@ export const MARKET_LABELS = {
   dinner: 'Dinner',
 };
 
+// Short ingredient names for the HUD market pills (fix round 6): the
+// pill reads "Kopi +50%" at a glance, not just an icon and a number.
+export const MARKET_SHORT = {
+  coffee: 'Kopi',
+  noodle: 'Mie',
+  bread: 'Roti',
+  dinner: 'Resto',
+};
+
 // Upgrade: cost is ~1.5x base price per level step, speed +60%, price +25%.
 export const UPGRADE_COST_MULT = 1.5;
 export const UPGRADE_SPEED_MULT = 1.6;
@@ -121,7 +136,7 @@ export function plotRect(index) {
 export const PLOT_TRAITS = {
   corner: { key: 'corner', label: 'CORNER', desc: '+20% foot traffic · +$3/day rent', trafficBonus: 0.2, rentExtra: 3 },
   center: { key: 'center', label: 'CENTRE', desc: 'synergy pays +20% here', trafficBonus: 0, rentExtra: 0 },
-  shaded: { key: 'shaded', label: 'SHADED', desc: 'ignores the Rain traffic penalty', trafficBonus: 0, rentExtra: 0 },
+  shaded: { key: 'shaded', label: 'SHADED', desc: 'no Rain penalty', trafficBonus: 0, rentExtra: 0 },
   plain: { key: 'plain', label: '', desc: '', trafficBonus: 0, rentExtra: 0 },
 };
 

@@ -4,11 +4,12 @@
 
 import {
   BUILDING_TYPES, BOTTOM_H, DAY_END_HOUR, DAY_START_HOUR, GOAL_NET_WORTH,
-  MAX_COOKS, MAX_LEVEL, MAX_WAITERS, PLOT_H, PLOT_W, PRICE_TIERS, ROAD_H,
-  ROAD_Y, TOP_H, VIEW_H, VIEW_W, clamp, money, plotRect, plotTrait, rushFor,
+  MARKET_SHORT, MAX_COOKS, MAX_LEVEL, MAX_WAITERS, PLOT_H, PLOT_W,
+  PRICE_TIERS, ROAD_H, ROAD_Y, TOP_H, VIEW_H, VIEW_W, clamp, money,
+  plotRect, plotTrait, rushFor,
 } from './config.js';
 import { buildingStatus, freeSpots } from './buildings.js';
-import { adjacencyBonus, goalProgress, marketNote, netWorth } from './economy.js';
+import { adjacencyBonus, coverageBonus, goalProgress, marketNote, netWorth } from './economy.js';
 import { frontRowX, queuePosition, seatPosition } from './customers.js';
 import {
   CARD_W, KEEP_PLAYING_BUTTON, NEXT_DAY_BUTTON, PANEL, START_BUTTON,
@@ -683,7 +684,29 @@ function drawBuilding(ctx, state, building) {
     ctx.fill();
     // Level 1 reads as a cart, not a rectangle: a parasol over the pot.
     // The handlebar is part of the cart at every level.
-    if (lv === 1) drawParasol(ctx, cx - 62, base - 6, '#f4ead8');
+    if (lv === 1) {
+      drawParasol(ctx, cx - 62, base - 6, '#f4ead8');
+      // A pennant flag on a pole at the cart's left end, and a stack of
+      // cups on the counter right of the pot — small silhouettes that
+      // make the Lv1 cart read as a cart, not a plain teal box.
+      ctx.strokeStyle = '#3a3348';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 46, base - 58);
+      ctx.lineTo(cx - 46, base - 88);
+      ctx.stroke();
+      ctx.fillStyle = '#e74c3c';
+      ctx.beginPath();
+      ctx.moveTo(cx - 46, base - 88);
+      ctx.lineTo(cx - 30, base - 83);
+      ctx.lineTo(cx - 46, base - 78);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#f4ead8';
+      ctx.fillRect(cx + 24, base - 66, 12, 8);
+      ctx.fillRect(cx + 26, base - 73, 10, 7);
+      ctx.fillRect(cx + 28, base - 79, 8, 6);
+    }
     drawHandlebar(ctx, cx + 48, base - 22);
     if (lv >= 2) {
       if (lv >= 3) drawPavilion(ctx, cx, base - 78, 128, type.awning, type.color);
@@ -722,9 +745,21 @@ function drawBuilding(ctx, state, building) {
     drawCravingIcon(ctx, cx, base - 98, 'noodle', 1.6);
     drawSteam(ctx, cx + 40, base - 66, phase);
     // Level 1: a steaming pot on the side and a stool for the cook.
-    // The pot stays at every level; the stool only fits at level 1.
+    // The pot stays at every level; the stools only fit at level 1.
     drawPot(ctx, cx - 58, base - 30, phase);
-    if (lv === 1) drawStool(ctx, cx + 62, base - 4);
+    if (lv === 1) {
+      drawStool(ctx, cx + 62, base - 4);
+      // A second stool on the cook's side, under the steaming pot, and
+      // a striped canopy strip along the stall's top edge: the roofline
+      // makes the Lv1 stall read as a stall, not a plain red box. (The
+      // bowl sign's bottom touches base − 76, so the strip starts there.)
+      drawStool(ctx, cx - 62, base - 4);
+      const stripeColors = ['#c0392b', '#f6d365'];
+      for (let i = 0; i < 8; i++) {
+        ctx.fillStyle = stripeColors[i % 2];
+        ctx.fillRect(cx - 68 + i * 17, base - 76, 17, 10);
+      }
+    }
     if (lv >= 2) {
       if (lv >= 3) drawPavilion(ctx, cx, base - 86, 168, type.awning, type.color);
       else drawAwning(ctx, cx - 76, base - 86, 152, type.awning, type.color);
@@ -1247,8 +1282,9 @@ function drawTopStrip(ctx, state) {
   // Today's ingredient market, always on the HUD: compact pills under
   // the goal bar, beside the rush tag — the scarce ingredient in red,
   // the plentiful one in green — so the player never has to memorise
-  // the dawn banner. Same craving icons as the thought bubbles, so the
-  // ingredient reads at a glance.
+  // the dawn banner. Same craving icons as the thought bubbles, plus a
+  // short text label naming the ingredient ("Kopi +50%"), so the pill
+  // reads at a glance without decoding an icon.
   const market = state.market;
   if (market && market.scarce && market.plentiful) {
     let px = 640;
@@ -1262,8 +1298,17 @@ function drawTopStrip(ctx, state) {
       text(ctx, label, px + 22, 57, 11, '#f4ead8', 700);
       px += pw + 8;
     };
-    pill(market.scarce, '+50%', '#c0392b');
-    pill(market.plentiful, '−30%', '#1e8449');
+    pill(market.scarce, `${MARKET_SHORT[market.scarce]} +50%`, '#c0392b');
+    pill(market.plentiful, `${MARKET_SHORT[market.plentiful]} −30%`, '#1e8449');
+  }
+
+  // Bustling street (fix round 6): when 7+ plots are open, the street
+  // draws extra foot traffic — a small persistent line under the goal
+  // bar, right of the market pills, so the coverage bonus is visible
+  // and the player knows expanding pays.
+  const cov = coverageBonus(state);
+  if (cov > 0) {
+    text(ctx, `Bustling street +${Math.round(cov * 100)}% traffic`, 1010, 57, 11, '#8fe3b0', 700, 'right');
   }
 
   // Goal progress bar.
@@ -1372,7 +1417,16 @@ function drawPalette(ctx, state) {
   ctx.lineWidth = 2;
   roundRect(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, 12);
   ctx.stroke();
-  text(ctx, `BUILD ON PLOT ${state.selectedPlot + 1} — pick a business  (keys 1–4, Esc to close)`, PANEL.x + 20, PANEL.y + 16, 15, '#f4ead8', 700);
+  const headerText = `BUILD ON PLOT ${state.selectedPlot + 1} — pick a business  (keys 1–4, Esc to close)`;
+  text(ctx, headerText, PANEL.x + 20, PANEL.y + 16, 15, '#f4ead8', 700);
+  // Relocation, visible in the palette: street carts can move once a
+  // day for $10 — the hint sits right after the header text, so the
+  // mechanic is visible in the build shot without swapping the panel.
+  // (Measure with the header's own 15px/700 font, or the hint would
+  // start too far left and overlap the header.)
+  ctx.font = `700 15px ${FONT}`;
+  const headerW = ctx.measureText(headerText).width;
+  text(ctx, '·  Carts relocate $10/day — open a cart panel', PANEL.x + 20 + headerW + 12, PANEL.y + 16, 13, '#f6d365', 600);
   // The selected plot's trait, right-aligned on the header line: the
   // player picks a business for THIS plot, not for a generic slot.
   const trait = plotTrait(state.selectedPlot);
@@ -1701,8 +1755,11 @@ function drawTitle(ctx, state) {
   text(ctx, 'Build food stalls on a dusk-lit street. Serve hungry crowds,', VIEW_W / 2, 330, 19, '#cfc9dd', 400, 'center');
   text(ctx, 'hire cooks and waiters, survive 30 days — and reach $10,000.', VIEW_W / 2, 358, 19, '#cfc9dd', 400, 'center');
   text(ctx, 'Click a plot to build · 1–4 pick a business · Space pauses · F speeds up', VIEW_W / 2, 410, 16, '#8fe3b0', 500, 'center');
-  text(ctx, 'Watch the weather: rain thins the crowds, festivals flood the street,', VIEW_W / 2, 446, 15, '#9a93ad', 400, 'center');
-  text(ctx, 'and a food critic may visit — serve the VIP fast for a big reputation boost.', VIEW_W / 2, 470, 15, '#9a93ad', 400, 'center');
+  // The weather/critic hint lines sit over the dusk gradient, so they
+  // use the same bright cream as the premise lines above — the old
+  // muted grey (#9a93ad) was too weak to read comfortably.
+  text(ctx, 'Watch the weather: rain thins the crowds, festivals flood the street,', VIEW_W / 2, 446, 15, '#cfc9dd', 400, 'center');
+  text(ctx, 'and a food critic may visit — serve the VIP fast for a big reputation boost.', VIEW_W / 2, 470, 15, '#cfc9dd', 400, 'center');
 
   const button = START_BUTTON;
   ctx.fillStyle = '#ffd94d';
