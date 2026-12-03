@@ -3,8 +3,8 @@
 
 import {
   BUILDING_TYPES, COOK_WAGE, DAILY_RENT, GOAL_NET_WORTH, MAX_LEVEL,
-  REP_PER_STAR_PRICE, SELL_REFUND, UPGRADE_COST_MULT, UPGRADE_PRICE_MULT,
-  UPGRADE_SPEED_MULT, WAITER_WAGE, clamp, money,
+  RENT_PER_BUILDING, REP_PER_STAR_PRICE, SELL_REFUND, UPGRADE_COST_MULT,
+  UPGRADE_PRICE_MULT, UPGRADE_SPEED_MULT, WAITER_WAGE, clamp, money,
 } from './config.js';
 
 // A building's selling price right now: base price, +25% per level above 1,
@@ -42,6 +42,19 @@ export function sellValue(building) {
   return Math.round(building.invested * SELL_REFUND);
 }
 
+// Ingredient (COGS) cost of one serving at this building.
+export function ingredientCost(building) {
+  return BUILDING_TYPES[building.type].cogs || 0;
+}
+
+// Street rent for one day: $15 base plus $4 upkeep per open building,
+// so a wide street costs real money every night.
+export function rentFor(state) {
+  let open = 0;
+  for (const b of state.buildings) if (b) open += 1;
+  return DAILY_RENT + RENT_PER_BUILDING * open;
+}
+
 // Wages owed for one day of staff at this building.
 export function dailyWages(building) {
   return building.cooks * COOK_WAGE + building.waiters * WAITER_WAGE;
@@ -72,6 +85,7 @@ export function newDayLedger(day, condition) {
     condition,
     incomeByPlot: {},
     incomeTotal: 0,
+    ingredients: 0,
     wages: 0,
     rent: DAILY_RENT,
     eventNote: '',
@@ -82,10 +96,12 @@ export function newDayLedger(day, condition) {
   };
 }
 
-export function recordSale(state, plotIndex, amount) {
+export function recordSale(state, building, amount) {
   const ledger = state.ledger;
+  const plotIndex = building.plot;
   ledger.incomeByPlot[plotIndex] = (ledger.incomeByPlot[plotIndex] || 0) + amount;
   ledger.incomeTotal += amount;
+  ledger.ingredients += ingredientCost(building);
   ledger.customersServed += 1;
   state.todayIncome += amount;
 }
@@ -95,9 +111,9 @@ export function recordWalkAway(state) {
   state.todayLost += 1;
 }
 
-// Close the day: pay wages and rent, compute net profit and net worth.
-// Returns the finished ledger. Money never goes below zero here; a broke
-// owner with no buildings left faces bankruptcy in main.js.
+// Close the day: pay ingredients already netted at sale time, then wages
+// and rent, compute net profit and net worth. Money never goes below zero
+// here; a broke owner with no buildings left faces bankruptcy in main.js.
 export function closeDay(state) {
   const ledger = state.ledger;
   let wages = 0;
@@ -105,9 +121,9 @@ export function closeDay(state) {
     if (b) wages += dailyWages(b);
   }
   ledger.wages = wages;
-  ledger.rent = DAILY_RENT;
-  ledger.net = ledger.incomeTotal - wages - DAILY_RENT;
-  state.money = Math.max(0, state.money - wages - DAILY_RENT);
+  ledger.rent = rentFor(state);
+  ledger.net = ledger.incomeTotal - ledger.ingredients - wages - ledger.rent;
+  state.money = Math.max(0, state.money - wages - ledger.rent);
   ledger.netWorth = netWorth(state);
   return ledger;
 }
@@ -133,8 +149,9 @@ export function ledgerLines(state, ledger) {
   for (const b of state.buildings) {
     if (b) staff += b.cooks + b.waiters;
   }
+  lines.push({ label: 'Ingredients', amount: -ledger.ingredients, kind: 'cost' });
   lines.push({ label: `Staff wages (${staff} staff)`, amount: -ledger.wages, kind: 'cost' });
-  lines.push({ label: 'Street rent', amount: -ledger.rent, kind: 'cost' });
+  lines.push({ label: 'Street rent + upkeep', amount: -ledger.rent, kind: 'cost' });
   if (ledger.eventNote) {
     lines.push({ label: ledger.eventNote, amount: 0, kind: 'note' });
   }

@@ -314,11 +314,6 @@ function drawBuilding(ctx, state, building) {
     if (building.level >= 2) {
       ctx.fillStyle = '#f6d365';
       ctx.fillRect(cx - 40, base - 44, 80, 6);
-      text(ctx, 'KOPI', cx, base - 30, 13, '#f4ead8', 700, 'center');
-    }
-    if (gold) {
-      star(ctx, cx + 44, base - 96, 9, '#ffd94d');
-      text(ctx, '★ BEST KOPI ★', cx, base - 112, 11, '#ffd94d', 700, 'center');
     }
   } else if (building.type === 'noodle') {
     // Wide stall, red lantern, big bowl sign, steam.
@@ -342,11 +337,6 @@ function drawBuilding(ctx, state, building) {
     if (building.level >= 2) {
       ctx.fillStyle = '#f6d365';
       ctx.fillRect(cx - 60, base - 50, 120, 6);
-      text(ctx, 'MIE AYAM', cx, base - 34, 13, '#fff', 700, 'center');
-    }
-    if (gold) {
-      star(ctx, cx + 62, base - 110, 9, '#ffd94d');
-      text(ctx, '★ MIE LEGEND ★', cx, base - 126, 11, '#ffd94d', 700, 'center');
     }
   } else if (building.type === 'bakery') {
     // Shopfront, glowing oven window, wheat sign, chimney.
@@ -377,11 +367,6 @@ function drawBuilding(ctx, state, building) {
     if (building.level >= 2) {
       ctx.fillStyle = type.color;
       ctx.fillRect(cx - 76, base - 96, 152, 10);
-      text(ctx, 'ROTI HANGAT', cx, base - 20, 12, '#5b4a8a', 700, 'center');
-    }
-    if (gold) {
-      star(ctx, cx + 58, base - 122, 9, '#ffd94d');
-      text(ctx, '★ BAKERY ★', cx, base - 140, 11, '#ffd94d', 700, 'center');
     }
   } else {
     // Resto Senja: tall building, warm windows, terrace tables.
@@ -400,11 +385,13 @@ function drawBuilding(ctx, state, building) {
       ctx.strokeRect(cx + wx, base - 62, 30, 34);
     }
     drawAwning(ctx, cx - 78, base - 136, 156, type.awning, type.color);
+    // Dinner-plate emblem set into the awning, so no sign floats above
+    // the plot's label gutter.
     ctx.fillStyle = '#f4ead8';
     ctx.beginPath();
-    ctx.arc(cx, base - 152, 16, 0, Math.PI * 2);
+    ctx.arc(cx, base - 128, 10, 0, Math.PI * 2);
     ctx.fill();
-    drawCravingIcon(ctx, cx, base - 152, 'dinner', 1.3);
+    drawCravingIcon(ctx, cx, base - 128, 'dinner', 0.8);
     // Terrace tables.
     ctx.fillStyle = '#f4ead8';
     ctx.fillRect(cx - 66, base - 8, 26, 4);
@@ -415,11 +402,6 @@ function drawBuilding(ctx, state, building) {
     if (building.level >= 2) {
       ctx.fillStyle = '#e8b64c';
       ctx.fillRect(cx - 78, base - 132, 156, 8);
-      text(ctx, 'RESTO SENJA', cx, base - 18, 12, '#f4ead8', 700, 'center');
-    }
-    if (gold) {
-      star(ctx, cx + 62, base - 168, 9, '#ffd94d');
-      text(ctx, '★ FINE DINING ★', cx, base - 184, 11, '#ffd94d', 700, 'center');
     }
   }
 
@@ -433,34 +415,50 @@ function drawBuilding(ctx, state, building) {
     drawFigure(ctx, cx + 62 - w * 22, base - 2, '#3498db', '#c68642', 'cap', 0.9, true);
   }
 
-  // Serving progress ring over the busiest slot.
+  // Serving progress ring in the plot's top-right corner, above the
+  // roofline and clear of signs, steam and badges.
   let best = null;
   for (const slot of building.slots) {
     if (slot && (!best || slot.progress / slot.total > best.progress / best.total)) best = slot;
   }
   if (best) {
     const frac = clamp(best.progress / best.total, 0, 1);
+    const rx = rect.x + rect.w - 16;
+    const ry = rect.y + 36;
     ctx.strokeStyle = 'rgba(255,255,255,0.35)';
     ctx.lineWidth = 5;
     ctx.beginPath();
-    ctx.arc(cx, rect.y + 16, 13, 0, Math.PI * 2);
+    ctx.arc(rx, ry, 11, 0, Math.PI * 2);
     ctx.stroke();
     ctx.strokeStyle = '#ffd94d';
     ctx.beginPath();
-    ctx.arc(cx, rect.y + 16, 13, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+    ctx.arc(rx, ry, 11, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
     ctx.stroke();
   }
 
-  // Level pips + earned today under the building.
-  for (let i = 0; i < MAX_LEVEL; i++) {
-    ctx.fillStyle = i < building.level ? '#ffd94d' : 'rgba(255,255,255,0.3)';
-    ctx.beginPath();
-    ctx.arc(rect.x + 14 + i * 14, rect.y + rect.h - 8, 4, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  // Dedicated label gutter at the top of the plot: the name chip on the
+  // left (always shown, gold at max level) and the earned-today chip on
+  // the right (every building that earned today shows one). Seated
+  // customers and staff stand lower down, so nothing covers this text.
+  const labelY = rect.y + 2;
+  const labelH = 18;
+  const nameText = `${type.sign} · Lv${building.level}`;
+  ctx.font = `700 11px ${FONT}`;
+  const nameW = ctx.measureText(nameText).width + 16;
+  ctx.fillStyle = 'rgba(23,20,31,0.88)';
+  roundRect(ctx, rect.x + 4, labelY, nameW, labelH, 9);
+  ctx.fill();
+  text(ctx, nameText, rect.x + 12, labelY + labelH / 2 + 0.5, 11, gold ? '#ffd94d' : '#f4ead8', 700);
   if (building.earnedToday > 0) {
-    text(ctx, `today ${money(building.earnedToday)}`, rect.x + rect.w - 8, rect.y + rect.h - 8, 12, '#cfe8d8', 600, 'right');
+    const todayText = `today ${money(building.earnedToday)}`;
+    const todayW = ctx.measureText(todayText).width + 16;
+    ctx.fillStyle = 'rgba(23,20,31,0.88)';
+    roundRect(ctx, rect.x + rect.w - 4 - todayW, labelY, todayW, labelH, 9);
+    ctx.fill();
+    text(ctx, todayText, rect.x + rect.w - 12, labelY + labelH / 2 + 0.5, 11, '#8fe3b0', 700, 'right');
   }
+  // A small gold star under the name chip marks a max-level building.
+  if (gold) star(ctx, rect.x + 12, rect.y + 31, 7, '#ffd94d');
   ctx.restore();
 }
 
@@ -738,7 +736,15 @@ function drawCoinsAndFloats(ctx, state) {
   }
   for (const float of state.floats) {
     ctx.globalAlpha = clamp(float.life, 0, 1);
-    text(ctx, float.text, float.x, float.y, 17, '#8fe3b0', 800, 'center');
+    // A dark halo keeps "+$45" readable over awnings, signs and sky.
+    ctx.font = `800 17px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(23,20,31,0.9)';
+    ctx.strokeText(float.text, float.x, float.y);
+    text(ctx, float.text, float.x, float.y + 1, 17, '#8fe3b0', 800, 'center');
     ctx.globalAlpha = 1;
   }
 }
@@ -787,10 +793,13 @@ function drawLedger(ctx, state) {
   y += 10;
   text(ctx, 'COSTS', panel.x + 30, y, 13, '#e74c3c', 700);
   y += 26;
+  text(ctx, 'Ingredients', panel.x + 30, y, 15, '#f4ead8', 400);
+  text(ctx, ledger.ingredients > 0 ? `−${money(ledger.ingredients)}` : '—', panel.x + panel.w - 30, y, 15, '#e74c3c', 600, 'right');
+  y += 26;
   text(ctx, 'Staff wages', panel.x + 30, y, 15, '#f4ead8', 400);
   text(ctx, ledger.wages > 0 ? `−${money(ledger.wages)}` : '—', panel.x + panel.w - 30, y, 15, '#e74c3c', 600, 'right');
   y += 26;
-  text(ctx, 'Street rent', panel.x + 30, y, 15, '#f4ead8', 400);
+  text(ctx, 'Street rent + upkeep', panel.x + 30, y, 15, '#f4ead8', 400);
   text(ctx, `−${money(ledger.rent)}`, panel.x + panel.w - 30, y, 15, '#e74c3c', 600, 'right');
   y += 34;
   ctx.strokeStyle = 'rgba(255,255,255,0.25)';
@@ -832,14 +841,26 @@ function drawTitle(ctx, state) {
   ctx.fill();
   text(ctx, 'START COOKING ▶', button.x + button.w / 2, button.y + button.h / 2 + 1, 24, '#241f2e', 800, 'center');
   text(ctx, 'You start with $500. Spend it well.', VIEW_W / 2, button.y + button.h + 34, 15, '#cfc9dd', 400, 'center');
-  // Mini preview: three tiny buildings under the button.
-  for (let i = 0; i < 3; i++) {
-    const bx = 560 + i * 80;
-    ctx.fillStyle = ['#2e8b8b', '#c0392b', '#d98e32'][i];
-    roundRect(ctx, bx, 690, 56, 40, 6);
+  // Four building swatches, one per type, each a light-bordered colour
+  // chip above its name — the Resto purple is lightened so it reads
+  // against the dusk sky.
+  const swatches = [
+    { color: '#2e8b8b', name: 'Gerobak Kopi' },
+    { color: '#c0392b', name: 'Warung Mie' },
+    { color: '#d98e32', name: 'Toko Roti' },
+    { color: '#9b7ed9', name: 'Resto Senja' },
+  ];
+  for (let i = 0; i < swatches.length; i++) {
+    const sx = 370 + i * 180;
+    ctx.fillStyle = swatches[i].color;
+    roundRect(ctx, sx - 15, 676, 30, 30, 7);
     ctx.fill();
+    ctx.strokeStyle = '#f4ead8';
+    ctx.lineWidth = 2;
+    roundRect(ctx, sx - 15, 676, 30, 30, 7);
+    ctx.stroke();
+    text(ctx, swatches[i].name, sx, 726, 14, '#f4ead8', 600, 'center');
   }
-  text(ctx, 'Gerobak Kopi · Warung Mie · Toko Roti · Resto Senja', VIEW_W / 2, 756, 14, '#9a93ad', 400, 'center');
 }
 
 function drawWin(ctx, state) {
@@ -908,9 +929,9 @@ export function draw(ctx, state) {
   drawTopStrip(ctx, state);
   drawAnnouncement(ctx, state);
 
-  // Bottom ticker.
-  text(ctx, `Today so far: +${money(state.todayIncome)} income · ${state.todayServed} served · ${state.todayLost} walked away`, 20, VIEW_H - 30, 14, '#b8b2c4', 500);
-  text(ctx, state.paused ? 'PAUSED — Space to resume' : state.speed === 2 ? 'SPEED x2 — F for normal' : 'Click a plot to build · 1–4 pick a business · Esc closes panels', 760, VIEW_H - 30, 13, '#6f6880', 400, 'right');
+  // Bottom ticker, bright enough to read on the dark strip.
+  text(ctx, `Today so far: +${money(state.todayIncome)} income · ${state.todayServed} served · ${state.todayLost} walked away`, 20, VIEW_H - 30, 14, '#e9e4f2', 500);
+  text(ctx, state.paused ? 'PAUSED — Space to resume' : state.speed === 2 ? 'SPEED x2 — F for normal' : 'Click a plot to build · 1–4 pick a business · Esc closes panels', 760, VIEW_H - 30, 13, '#c9c2d6', 400, 'right');
   if (state.paused) {
     ctx.fillStyle = 'rgba(10,8,16,0.45)';
     ctx.fillRect(0, TOP_H, VIEW_W, VIEW_H - TOP_H - BOTTOM_H);

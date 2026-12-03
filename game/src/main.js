@@ -4,9 +4,9 @@
 
 import {
   DAY_SECONDS, GOAL_NET_WORTH, MAX_DAYS, SPAWN_INTERVAL, START_MONEY,
-  START_REP, makeRng, money,
+  START_REP, makeRng, money, plotRect,
 } from './config.js';
-import { closeDay, netWorth, newDayLedger, recordSale, salePrice } from './economy.js';
+import { closeDay, ingredientCost, netWorth, newDayLedger, recordSale, salePrice } from './economy.js';
 import {
   buyBuilding, hireStaff, seatCustomer, sellBuilding, tickServing,
   upgradeBuilding,
@@ -131,21 +131,25 @@ function startGame() {
 function onServed(customer, building) {
   const base = salePrice(state, building);
   const price = customer.isVip ? base * 5 : base;
+  const cogs = ingredientCost(building);
   building.earnedToday += price;
-  state.money += price;
+  state.money += price - cogs;
   state.todayServed += 1;
-  recordSale(state, building.plot, price);
-  // A coin flies from the customer up to the money counter.
+  recordSale(state, building, price);
+  // The coin and the +$ float anchor to the SELLING BUILDING — its
+  // roofline gutter — never to the customer, who has already walked off.
+  const rect = plotRect(building.plot);
+  const cx = rect.x + rect.w / 2;
   state.coins.push({
-    x: customer.x,
-    y: (customer.y || 600) - 30,
+    x: cx,
+    y: rect.y + 40,
     tx: 150,
     ty: 36,
     t: 0,
   });
   state.floats.push({
-    x: customer.x,
-    y: (customer.y || 600) - 52,
+    x: cx,
+    y: rect.y + 28,
     text: `+${money(price)}`,
     life: 1,
   });
@@ -265,7 +269,7 @@ function update(dt) {
 }
 
 // ---- screenshot setups ------------------------------------------------------------
-// ?shot=title|play|profit|late&seed=N renders a real game state through
+// ?shot=title|play|profit|panel&seed=N renders a real game state through
 // the game's own builders, so the screenshots are true renders.
 
 function buildForShot(plot, typeKey, level, cooks, waiters) {
@@ -309,8 +313,8 @@ function applyShot() {
     state.money = 1240;
     state.timeOfDay = 0.55;
     state.rep = 3.6;
-    state.condition = 'festival';
-    state.conditionName = CONDITIONS.festival.name;
+    state.condition = 'rain';
+    state.conditionName = CONDITIONS.rain.name;
     state.announcement = '';
     state.announcementTimer = 0;
     buildForShot(0, 'coffee', 2, 1, 0);
@@ -321,10 +325,12 @@ function applyShot() {
     state.buildings[0].earnedToday = 86;
     state.buildings[1].earnedToday = 144;
     state.buildings[2].earnedToday = 72;
-    state.todayIncome = 302;
+    state.buildings[6].earnedToday = 48;
+    state.buildings[7].earnedToday = 63;
+    state.todayIncome = 413;
     state.todayServed = 26;
     state.todayLost = 2;
-    state.ledger.incomeTotal = 302;
+    state.ledger.incomeTotal = 413;
     state.ledger.customersServed = 26;
     state.ledger.customersLost = 2;
     seatShotCustomer('coffee', 0, 0, 0.6);
@@ -339,10 +345,12 @@ function applyShot() {
       c.state = 'walking';
       c.dir = i % 2 === 0 ? 1 : -1;
     }
-    state.coins.push({ x: 700, y: 420, tx: 150, ty: 36, t: 0.3 });
-    state.coins.push({ x: 880, y: 380, tx: 150, ty: 36, t: 0.6 });
-    state.floats.push({ x: 700, y: 400, text: '+$9', life: 0.9 });
-    state.floats.push({ x: 880, y: 360, text: '+$18', life: 0.7 });
+    // Coins and +$ floats sit above the stalls that earned them
+    // (plot 1 noodle, cx 326; plot 2 bakery, cx 535), never over empty plots.
+    state.coins.push({ x: 326, y: 132, tx: 150, ty: 36, t: 0.3 });
+    state.coins.push({ x: 535, y: 132, tx: 150, ty: 36, t: 0.6 });
+    state.floats.push({ x: 326, y: 120, text: '+$9', life: 0.9 });
+    state.floats.push({ x: 535, y: 120, text: '+$18', life: 0.7 });
     state.selectedPlot = 3; // empty plot: the build palette stays open
     state.frozen = true; // freeze the busy moment for the screenshot
     return;
@@ -352,49 +360,54 @@ function applyShot() {
     state.day = 3;
     state.money = 812;
     state.timeOfDay = 1;
-    state.condition = 'festival';
-    state.conditionName = CONDITIONS.festival.name;
+    state.condition = 'normal';
+    state.conditionName = CONDITIONS.normal.name;
     buildForShot(0, 'coffee', 2, 1, 0);
     buildForShot(1, 'noodle', 1, 0, 1);
     buildForShot(2, 'bakery', 1, 0, 0);
     state.todayIncome = 303;
     state.todayServed = 31;
     state.todayLost = 2;
-    const ledger = newDayLedger(3, 'festival');
+    const ledger = newDayLedger(3, 'normal');
     ledger.incomeByPlot = { 0: 96, 1: 153, 2: 54 };
     ledger.incomeTotal = 303;
+    // 21 coffees x $1 + 17 bowls x $2 + 3 loaves x $4 = $67 ingredients.
+    ledger.ingredients = 67;
     ledger.customersServed = 31;
     ledger.customersLost = 2;
     ledger.wages = 10;
-    ledger.rent = 15;
-    ledger.net = 278;
+    ledger.rent = 27; // $15 base + $4 upkeep x 3 buildings
+    ledger.net = 199;
     ledger.netWorth = netWorth(state);
-    ledger.condition = 'Street Festival!';
+    ledger.condition = 'Normal Day';
     state.ledger = ledger;
     state.screen = 'dayend';
     return;
   }
-  if (shot === 'late') {
+  if (shot === 'panel') {
     startGame();
-    state.day = 13;
-    state.money = 6480;
-    state.timeOfDay = 0.62;
-    state.rep = 4.4;
-    state.condition = 'festival';
-    state.conditionName = CONDITIONS.festival.name;
+    state.day = 9;
+    state.money = 3420;
+    state.timeOfDay = 0.5;
+    state.rep = 4.1;
+    state.condition = 'critic';
+    state.conditionName = CONDITIONS.critic.name;
     state.announcement = '';
     state.announcementTimer = 0;
-    buildForShot(0, 'noodle', 2, 1, 1);
-    buildForShot(1, 'coffee', 1, 0, 0);
+    buildForShot(0, 'coffee', 2, 1, 0);
+    buildForShot(1, 'noodle', 2, 1, 1);
     buildForShot(2, 'bakery', 2, 1, 1);
     buildForShot(6, 'resto', 2, 1, 2);
     buildForShot(7, 'resto', 1, 0, 1);
     buildForShot(8, 'bakery', 3, 1, 2);
+    state.buildings[0].earnedToday = 74;
+    state.buildings[1].earnedToday = 162;
+    state.buildings[2].earnedToday = 126;
     state.buildings[6].earnedToday = 405;
     state.buildings[7].earnedToday = 225;
     state.buildings[8].earnedToday = 216;
-    state.todayIncome = 912;
-    state.todayServed = 58;
+    state.todayIncome = 1208;
+    state.todayServed = 47;
     state.todayLost = 1;
     seatShotCustomer('dinner', 6, 0, 0.5);
     seatShotCustomer('dinner', 6, 1, 0.75);
@@ -402,15 +415,25 @@ function applyShot() {
     seatShotCustomer('dinner', 7, 0, 0.6);
     seatShotCustomer('bread', 8, 0, 0.4);
     seatShotCustomer('bread', 8, 1, 0.85);
-    for (let i = 0; i < 9; i++) {
+    // The critic VIP, walking in with a gold ring.
+    const vip = spawnCustomer(state, true);
+    vip.x = 900;
+    vip.y = 620;
+    vip.state = 'walking';
+    vip.dir = -1;
+    for (let i = 0; i < 7; i++) {
       const c = spawnCustomer(state, false);
-      c.x = 60 + i * 140;
+      c.x = 60 + i * 160;
       c.y = 580 + (i % 3) * 46;
       c.state = 'walking';
       c.dir = i % 2 === 0 ? 1 : -1;
     }
-    state.coins.push({ x: 640, y: 400, tx: 150, ty: 36, t: 0.4 });
-    state.floats.push({ x: 640, y: 380, text: '+$45', life: 0.9 });
+    // +$ floats above the stalls that earned them (plot 6 resto, cx 117;
+    // plot 8 bakery, cx 535; row 2 plots start at y 300).
+    state.coins.push({ x: 117, y: 340, tx: 150, ty: 36, t: 0.4 });
+    state.floats.push({ x: 117, y: 328, text: '+$45', life: 0.9 });
+    state.floats.push({ x: 535, y: 328, text: '+$18', life: 0.8 });
+    state.selectedPlot = 6; // built plot: the upgrade / hire / sell panel stays open
     state.frozen = true;
     return;
   }

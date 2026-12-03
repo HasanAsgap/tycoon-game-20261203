@@ -13,7 +13,8 @@ export const DAY_START_HOUR = 6;
 export const DAY_END_HOUR = 22;
 
 export const START_MONEY = 500;
-export const DAILY_RENT = 15;
+export const DAILY_RENT = 15; // base street rent; upkeep adds per building
+export const RENT_PER_BUILDING = 4; // upkeep per open building, per day
 export const GOAL_NET_WORTH = 10000;
 export const MAX_DAYS = 30;
 export const SELL_REFUND = 0.5;
@@ -75,9 +76,11 @@ export const BUILDING_TYPES = {
     key: 'coffee',
     name: 'Gerobak Kopi',
     short: 'Coffee Cart',
+    sign: 'KOPI',
     want: 'coffee',
     cost: 80,
     price: 4,
+    cogs: 1, // ingredient cost per cup served
     serveSeconds: 6,
     spots: 1,
     color: '#2e8b8b',
@@ -88,9 +91,11 @@ export const BUILDING_TYPES = {
     key: 'noodle',
     name: 'Warung Mie',
     short: 'Noodle Stall',
+    sign: 'MIE AYAM',
     want: 'noodle',
     cost: 200,
     price: 9,
+    cogs: 2, // ingredient cost per bowl served
     serveSeconds: 7,
     spots: 2,
     color: '#c0392b',
@@ -101,9 +106,11 @@ export const BUILDING_TYPES = {
     key: 'bakery',
     name: 'Toko Roti',
     short: 'Bakery',
+    sign: 'ROTI HANGAT',
     want: 'bread',
     cost: 500,
     price: 18,
+    cogs: 4, // ingredient cost per loaf served
     serveSeconds: 9,
     spots: 3,
     color: '#d98e32',
@@ -114,9 +121,11 @@ export const BUILDING_TYPES = {
     key: 'resto',
     name: 'Resto Senja',
     short: 'Evening Restaurant',
+    sign: 'RESTO SENJA',
     want: 'dinner',
     cost: 1400,
     price: 45,
+    cogs: 10, // ingredient cost per dinner served
     serveSeconds: 12,
     spots: 5,
     color: '#5b4a8a',

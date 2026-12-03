@@ -5,8 +5,9 @@
 // This program copies game/ and screenshots/ from beside this file to
 // /output and writes /output/dossier.json, the summary the judge reads,
 // with the vendored make.fun library. Screenshots are real renders of the
-// game taken at 1280x800: 1-play.jpg is the busy mid-game cover, then the
-// title screen, the day-end profit ledger and a late-game festival day.
+// game taken at 1280x800: 1-play.jpg is the busy mid-game cover (rain),
+// then the title screen, the day-end profit ledger and a critic-visit day
+// with a building panel open.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
