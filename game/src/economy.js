@@ -5,18 +5,22 @@ import {
   BUILDING_TYPES, COOK_WAGE, DAILY_RENT, GOAL_NET_WORTH, MARKET_LABELS,
   MARKET_PLENTIFUL_MULT, MARKET_SCARCE_MULT, MAX_LEVEL, PRICE_TIERS,
   QUEUE_PATIENCE, RENT_PER_BUILDING, REP_PER_STAR_PRICE, SELL_REFUND,
-  SYNERGY_BONUS, SYNERGY_PAIRS, UPGRADE_COST_MULT, UPGRADE_PRICE_MULT,
-  UPGRADE_SPEED_MULT, WAITER_WAGE, clamp, money, rushFor,
+  SYNERGY_BONUS, SYNERGY_CENTER_BONUS, SYNERGY_PAIRS, UPGRADE_COST_MULT,
+  UPGRADE_PRICE_MULT, UPGRADE_SPEED_MULT, WAITER_WAGE, clamp, money,
+  plotTrait, rushFor,
 } from './config.js';
 
 // Adjacency synergy for this building right now: the paired type must sit
 // on a neighbouring plot in the same row, and the matching rush must be
 // running. Returns { active, name, rush, mult } — when the pair exists
 // but its rush is not running, active is false and name/rush still say
-// which synergy is waiting, so the panel can show it in grey.
+// which synergy is waiting, so the panel can show it in grey. When both
+// neighbours are the paired type, the better payout wins (a pair on a
+// centre plot pays +20% instead of +15%).
 export function adjacencyBonus(state, building) {
-  const none = { active: false, name: '', rush: '', mult: 1 };
+  const none = { active: false, name: '', rush: '', mult: 1, pct: 0 };
   const rush = rushFor(state.timeOfDay);
+  let waiting = null;
   for (const pair of SYNERGY_PAIRS) {
     if (building.type !== pair.a && building.type !== pair.b) continue;
     const otherType = building.type === pair.a ? pair.b : pair.a;
@@ -26,14 +30,21 @@ export function adjacencyBonus(state, building) {
       if (nc < 0 || nc > 5) continue;
       const neighbour = state.buildings[building.plot + d];
       if (neighbour && neighbour.type === otherType) {
+        const centre = plotTrait(building.plot).key === 'center'
+          || plotTrait(neighbour.plot).key === 'center';
+        const mult = centre ? SYNERGY_CENTER_BONUS : SYNERGY_BONUS;
+        const pct = Math.round((mult - 1) * 100);
         if (pair.rush === rush.key) {
-          return { active: true, name: pair.name, rush: pair.rush, mult: SYNERGY_BONUS };
+          return { active: true, name: pair.name, rush: pair.rush, mult, pct };
         }
-        return { active: false, name: pair.name, rush: pair.rush, mult: 1 };
+        // Waiting: the price multiplier stays 1 (the synergy is NOT
+        // paying out yet) but pct remembers what it will pay, so the
+        // panel can say "+20% evenings" without charging +20% now.
+        if (!waiting) waiting = { active: false, name: pair.name, rush: pair.rush, mult: 1, pct };
       }
     }
   }
-  return none;
+  return waiting || none;
 }
 
 // A building's selling price right now: base price, +25% per level above 1,
@@ -113,11 +124,17 @@ export function marketNote(state) {
 }
 
 // Street rent for one day: $15 base plus $4 upkeep per open building,
-// so a wide street costs real money every night.
+// plus $3 for each open building on a corner plot (the entrance plots
+// draw more walkers, and the landlord knows it).
 export function rentFor(state) {
   let open = 0;
-  for (const b of state.buildings) if (b) open += 1;
-  return DAILY_RENT + RENT_PER_BUILDING * open;
+  let cornerRent = 0;
+  for (const b of state.buildings) {
+    if (!b) continue;
+    open += 1;
+    cornerRent += plotTrait(b.plot).rentExtra;
+  }
+  return DAILY_RENT + RENT_PER_BUILDING * open + cornerRent;
 }
 
 // Wages owed for one day of staff at this building.

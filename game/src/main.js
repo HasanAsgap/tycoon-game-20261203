@@ -3,13 +3,13 @@
 // rules; everything else owns one job and is called from here.
 
 import {
-  DAY_SECONDS, GOAL_NET_WORTH, MAX_DAYS, SPAWN_INTERVAL, START_MONEY,
-  START_REP, makeRng, money, plotRect,
+  DAY_SECONDS, GOAL_NET_WORTH, MAX_DAYS, RELOCATE_COST, SPAWN_INTERVAL,
+  START_MONEY, START_REP, makeRng, money, plotRect,
 } from './config.js';
 import { closeDay, ingredientCost, netWorth, newDayLedger, recordSale, salePrice } from './economy.js';
 import {
-  buyBuilding, hireStaff, seatCustomer, sellBuilding, setPriceTier,
-  tickServing, upgradeBuilding,
+  buyBuilding, hireStaff, relocateBuilding, seatCustomer, sellBuilding,
+  setPriceTier, tickServing, upgradeBuilding,
 } from './buildings.js';
 import {
   leaveHappy, seatPosition, spawnCustomer, sweepCustomers, updateCustomer,
@@ -54,6 +54,7 @@ const state = {
   speed: 1,
   muted: false,
   selectedPlot: -1,
+  relocatingPlot: -1, // a cart is being moved: click an empty plot to drop it
   hoverPlot: -1,
   hoverX: 0,
   hoverY: 0,
@@ -85,7 +86,7 @@ function startDay(day) {
   state.spawnTimer = 1.2;
   state.criticSpawned = false;
   state.announcement = dawnAnnouncement(condition);
-  state.announcementTimer = 4.5;
+  state.announcementTimer = 3.5;
   for (const b of state.buildings) {
     if (b) b.earnedToday = 0;
   }
@@ -205,13 +206,35 @@ const actions = {
     if (state.selectedPlot < 0) return;
     sellBuilding(state, state.selectedPlot);
     state.selectedPlot = -1;
+    state.relocatingPlot = -1;
     playPop();
+  },
+  // Cart relocation: pick a plot up, then drop it on an empty plot.
+  startRelocate: () => {
+    const b = state.buildings[state.selectedPlot];
+    if (!b || b.movedDay === state.day) return;
+    if (state.money < RELOCATE_COST) return;
+    state.relocatingPlot = state.selectedPlot;
+    playPop();
+  },
+  relocate: (targetIndex) => {
+    if (state.relocatingPlot < 0) return;
+    if (relocateBuilding(state, state.relocatingPlot, targetIndex)) {
+      state.selectedPlot = targetIndex;
+      playPop();
+    }
+    state.relocatingPlot = -1;
+  },
+  cancelRelocate: () => {
+    state.relocatingPlot = -1;
   },
   selectPlot: (index) => {
     state.selectedPlot = state.selectedPlot === index ? -1 : index;
+    state.relocatingPlot = -1;
   },
   closePanels: () => {
     state.selectedPlot = -1;
+    state.relocatingPlot = -1;
   },
   togglePause: () => {
     state.paused = !state.paused;
@@ -389,15 +412,17 @@ function applyShot() {
     const ledger = newDayLedger(3, 'normal');
     ledger.incomeByPlot = { 0: 64, 1: 108, 2: 54 };
     ledger.incomeTotal = 226;
-    // 16 coffees x $1.50 (scarce) + 12 bowls x $1.40 (plentiful) + 3
-    // loaves x $4 = $52.80, shown as $53. Morning coffee rush: more
-    // cups than bowls before midday.
-    ledger.ingredients = 52.8;
+    // 16 coffees x $1.875 (scarce: $1.25 x 1.5) + 12 bowls x $1.575
+    // (plentiful: $2.25 x 0.7) + 3 loaves x $5 = $63.90, shown as $64.
+    // Morning coffee rush: more cups than bowls before midday.
+    ledger.ingredients = 63.9;
     ledger.customersServed = 31;
     ledger.customersLost = 2;
     ledger.wages = 10;
-    ledger.rent = 27; // $15 base + $4 upkeep x 3 buildings
-    ledger.net = 136.2;
+    // $15 base + $4 upkeep x 3 buildings + $3 corner rent (the coffee
+    // cart sits on corner plot 0) = $30.
+    ledger.rent = 30;
+    ledger.net = 122.1;
     ledger.netWorth = netWorth(state);
     ledger.condition = 'Normal Day';
     state.ledger = ledger;

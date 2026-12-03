@@ -6,7 +6,7 @@
 import {
   BUILDING_TYPES, CRAVINGS, MAX_QUEUE_PER_BUILDING,
   PREMIUM_WALK_REP_EXTRA, QUEUE_PATIENCE, ROAD_Y, SERVE_WALK_SPEED,
-  WALK_SPEED, clamp, cravingWeight, pickWeighted, plotRect,
+  WALK_SPEED, clamp, cravingWeight, pickWeighted, plotRect, plotTrafficMult,
 } from './config.js';
 import { freeSpots, seatCustomer } from './buildings.js';
 import { queuePatience, recordWalkAway, salePrice } from './economy.js';
@@ -55,35 +55,35 @@ export function createCustomer(rng, want, isVip) {
   };
 }
 
-// Pick a craving. Slightly favour foods the street already sells, so a
-// new owner is not punished for having only one cart — but the weights
-// follow the time of day (morning coffee/bread rush, evening noodle/
-// dinner rush), so the mix visibly shifts as the clock moves and a
-// balanced street sells into every rush.
+// Pick a craving. Only foods the street already sells are craved —
+// nobody walks in dreaming of a Resto Senja dinner on day 4 before
+// any resto exists. The weights follow the time of day (morning
+// coffee/bread rush, evening noodle/dinner rush), so the mix visibly
+// shifts as the clock moves and a balanced street sells into every
+// rush. When nothing is built yet, any craving may appear.
 export function rollCraving(rng, state) {
   const sold = new Set();
   for (const b of state.buildings) if (b) sold.add(BUILDING_TYPES[b.type].want);
   const entries = Object.keys(CRAVINGS).map((key) => ({ key, weight: cravingWeight(key, state.timeOfDay) }));
-  if (sold.size > 0 && rng() < 0.55) {
-    const soldEntries = entries.filter((e) => sold.has(e.key));
-    return pickWeighted(rng, soldEntries);
-  }
-  return pickWeighted(rng, entries);
+  if (sold.size === 0) return pickWeighted(rng, entries);
+  return pickWeighted(rng, entries.filter((e) => sold.has(e.key)));
 }
 
 // Cheapest building serving this craving with a free spot; null when none.
-// "Cheapest" means the effective sale price — a Budget stall undercuts a
-// Premium one of the same type, so pricing really moves the queue.
+// "Cheapest" means the effective sale price per unit of foot traffic —
+// a Budget stall undercuts a Premium one of the same type, and a stall
+// on a corner plot draws walkers away from a plain one, so pricing AND
+// placement really move the queue.
 export function findOpenBuilding(state, want) {
   let best = null;
-  let bestPrice = Infinity;
+  let bestScore = Infinity;
   for (const b of state.buildings) {
     if (!b) continue;
     if (BUILDING_TYPES[b.type].want !== want) continue;
     if (freeSpots(b) <= 0) continue;
-    const price = salePrice(state, b);
-    if (price < bestPrice) {
-      bestPrice = price;
+    const score = salePrice(state, b) / plotTrafficMult(state, b.plot);
+    if (score < bestScore) {
+      bestScore = score;
       best = b;
     }
   }
@@ -93,13 +93,13 @@ export function findOpenBuilding(state, want) {
 // Cheapest building serving this craving at all (even when full), for queuing.
 export function findAnyBuilding(state, want) {
   let best = null;
-  let bestPrice = Infinity;
+  let bestScore = Infinity;
   for (const b of state.buildings) {
     if (!b) continue;
     if (BUILDING_TYPES[b.type].want !== want) continue;
-    const price = salePrice(state, b);
-    if (price < bestPrice) {
-      bestPrice = price;
+    const score = salePrice(state, b) / plotTrafficMult(state, b.plot);
+    if (score < bestScore) {
+      bestScore = score;
       best = b;
     }
   }

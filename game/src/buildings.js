@@ -2,7 +2,8 @@
 // A building is plain data; this module owns creating it and changing it.
 
 import {
-  BUILDING_TYPES, MAX_COOKS, MAX_LEVEL, MAX_WAITERS, PRICE_TIER_ORDER, clamp,
+  BUILDING_TYPES, MAX_COOKS, MAX_LEVEL, MAX_WAITERS, PRICE_TIER_ORDER,
+  RELOCATABLE_TYPES, RELOCATE_COST, clamp, plotTrait,
 } from './config.js';
 import {
   adjacencyBonus, dailyWages, priceWithTier, salePrice, serveSeconds,
@@ -20,6 +21,7 @@ export function createBuilding(typeKey, plotIndex) {
     tier: 'normal', // price tier: 'budget' | 'normal' | 'premium'
     invested: type.cost,
     earnedToday: 0,
+    movedDay: 0, // last day this cart relocated (0 = never; one move per day)
     // Serving slots: { customer, progress, total } or null.
     slots: Array.from({ length: servingSpots({ type: typeKey, level: 1, cooks: 0, waiters: 0 }) }, () => null),
     queue: [],
@@ -82,6 +84,29 @@ export function hireStaff(state, building, role) {
     syncSlots(building);
   } else {
     return false;
+  }
+  return true;
+}
+
+// Relocate a street cart (Gerobak Kopi / Warung Mie) to an empty plot:
+// $10, once per day, keeps level, staff and price tier. Customers
+// walking to the old plot are re-routed to the new one. Returns true
+// when the move happened.
+export function relocateBuilding(state, plotIndex, targetIndex) {
+  const building = state.buildings[plotIndex];
+  if (!building) return false;
+  if (!RELOCATABLE_TYPES.includes(building.type)) return false;
+  if (targetIndex === plotIndex || targetIndex < 0 || targetIndex >= state.buildings.length) return false;
+  if (state.buildings[targetIndex]) return false;
+  if (building.movedDay === state.day) return false;
+  if (state.money < RELOCATE_COST) return false;
+  state.money -= RELOCATE_COST;
+  state.buildings[targetIndex] = building;
+  state.buildings[plotIndex] = null;
+  building.plot = targetIndex;
+  building.movedDay = state.day;
+  for (const customer of state.customers) {
+    if (customer.targetPlot === plotIndex) customer.targetPlot = targetIndex;
   }
   return true;
 }
@@ -166,6 +191,10 @@ export function buildingStatus(state, building) {
     tier: building.tier || 'normal',
     tierPrices,
     synergy,
+    trait: plotTrait(building.plot),
+    relocatable: RELOCATABLE_TYPES.includes(building.type),
+    relocateCost: RELOCATE_COST,
+    movedToday: building.movedDay === state.day,
     serveSeconds: serveSeconds(building),
     spots: servingSpots(building),
     busy,

@@ -29,7 +29,7 @@ export const REP_CRITIC_GOOD = 0.5;
 export const REP_CRITIC_BAD = -0.5;
 
 // Customer flow.
-export const SPAWN_INTERVAL = 2.4; // seconds between spawns at rep 3, normal day
+export const SPAWN_INTERVAL = 2.85; // seconds between spawns at rep 3, normal day
 export const QUEUE_PATIENCE = 9; // seconds a customer waits before leaving
 export const MAX_QUEUE_PER_BUILDING = 2;
 export const WALK_SPEED = 55; // pixels per second on the road
@@ -58,6 +58,7 @@ export const PREMIUM_WALK_REP_EXTRA = -0.03; // extra rep hit when a premium que
 // morning rush); Toko Roti next to Resto Senja is the Evening Pair (+15%
 // in the evening rush). Placement — not just what you build — matters.
 export const SYNERGY_BONUS = 1.15;
+export const SYNERGY_CENTER_BONUS = 1.2; // synergy pays +20% when the pair sits on a centre plot
 export const SYNERGY_PAIRS = [
   { a: 'coffee', b: 'noodle', rush: 'morning', name: 'Morning Combo' },
   { a: 'bakery', b: 'resto', rush: 'evening', name: 'Evening Pair' },
@@ -107,6 +108,47 @@ export function plotRect(index) {
   };
 }
 
+// Plot traits (fix round 5: where you build is a decision, not just
+// what you build). Every plot has a fixed street trait by index, so
+// the 12 plots are no longer interchangeable:
+//  - corner plots (leftmost column: plots 0 and 6) sit by the street
+//    entrance: +20% foot traffic, but +$3/day rent when built.
+//  - centre plots (columns 2-3: plots 2, 3, 8, 9) boost adjacency
+//    synergy: a pair on a centre plot pays +20% instead of +15%.
+//  - shaded plots (column 4: plots 4 and 10) are covered stalls: they
+//    ignore the Rain traffic penalty entirely.
+//  - plain plots (columns 1 and 5: plots 1, 5, 7, 11) have no trait.
+export const PLOT_TRAITS = {
+  corner: { key: 'corner', label: 'CORNER', desc: '+20% foot traffic · +$3/day rent', trafficBonus: 0.2, rentExtra: 3 },
+  center: { key: 'center', label: 'CENTRE', desc: 'synergy pays +20% here', trafficBonus: 0, rentExtra: 0 },
+  shaded: { key: 'shaded', label: 'SHADED', desc: 'ignores the Rain traffic penalty', trafficBonus: 0, rentExtra: 0 },
+  plain: { key: 'plain', label: '', desc: '', trafficBonus: 0, rentExtra: 0 },
+};
+
+export function plotTrait(index) {
+  const col = index % PLOT_COLS;
+  if (col === 0) return PLOT_TRAITS.corner;
+  if (col === 2 || col === 3) return PLOT_TRAITS.center;
+  if (col === 4) return PLOT_TRAITS.shaded;
+  return PLOT_TRAITS.plain;
+}
+
+// Foot-traffic multiplier a building on this plot enjoys: corner plots
+// draw 20% more walkers; a shaded plot on a Rain day draws 1/0.6x the
+// traffic of an uncovered one (it simply ignores the -40% Rain penalty).
+export function plotTrafficMult(state, index) {
+  const trait = plotTrait(index);
+  let mult = 1 + trait.trafficBonus;
+  if (trait.key === 'shaded' && state.condition === 'rain') mult /= 0.6;
+  return mult;
+}
+
+// Cart relocation (fix round 5: kaki lima mobility). Gerobak Kopi and
+// Warung Mie are street carts: they may move once per day to any empty
+// plot for $10, keeping level, staff and tier.
+export const RELOCATE_COST = 10;
+export const RELOCATABLE_TYPES = ['coffee', 'noodle'];
+
 // Building types: distinct silhouette, colour, price, speed and appetite.
 export const BUILDING_TYPES = {
   coffee: {
@@ -117,7 +159,7 @@ export const BUILDING_TYPES = {
     want: 'coffee',
     cost: 80,
     price: 4,
-    cogs: 1, // ingredient cost per cup served
+    cogs: 1.25, // ingredient cost per cup served
     serveSeconds: 6,
     spots: 1,
     color: '#2e8b8b',
@@ -132,7 +174,7 @@ export const BUILDING_TYPES = {
     want: 'noodle',
     cost: 200,
     price: 9,
-    cogs: 2, // ingredient cost per bowl served
+    cogs: 2.25, // ingredient cost per bowl served
     serveSeconds: 7,
     spots: 2,
     color: '#c0392b',
@@ -147,7 +189,7 @@ export const BUILDING_TYPES = {
     want: 'bread',
     cost: 500,
     price: 18,
-    cogs: 4, // ingredient cost per loaf served
+    cogs: 5, // ingredient cost per loaf served
     serveSeconds: 9,
     spots: 3,
     color: '#d98e32',
@@ -162,7 +204,7 @@ export const BUILDING_TYPES = {
     want: 'dinner',
     cost: 1400,
     price: 45,
-    cogs: 10, // ingredient cost per dinner served
+    cogs: 12, // ingredient cost per dinner served
     serveSeconds: 12,
     spots: 5,
     color: '#5b4a8a',

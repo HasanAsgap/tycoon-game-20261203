@@ -2,7 +2,7 @@
 // top-strip buttons, ledger and title buttons, tooltips, hotkeys.
 // Hit regions are computed from the same layout numbers render.js uses.
 
-import { BUILD_ORDER, BUILDING_TYPES, VIEW_H, VIEW_W, plotRect } from './config.js';
+import { BUILD_ORDER, BUILDING_TYPES, RELOCATABLE_TYPES, VIEW_H, VIEW_W, plotRect } from './config.js';
 
 // Bottom panel the palette and building sheet share.
 export const PANEL = { x: 20, y: 596, w: 1240, h: 192 };
@@ -39,6 +39,12 @@ export function priceTierButtons() {
     { id: 'normal', x: 250, y, w: 150, h: 30 },
     { id: 'premium', x: 410, y, w: 150, h: 30 },
   ];
+}
+
+// Cart relocation button: sits on the price-tier row, right of the
+// tier toggles, only for Gerobak Kopi and Warung Mie.
+export function relocateButton() {
+  return { x: 600, y: PANEL.y + 104, w: 170, h: 30 };
 }
 
 export const TOP_BUTTONS = [
@@ -146,6 +152,24 @@ function handleClick(state, x, y, actions) {
   }
   if (state.screen !== 'play') return;
 
+  // Relocation mode: the next click picks the cart's new home. Clicking
+  // an empty plot moves it there; clicking anything else cancels.
+  if (state.relocatingPlot >= 0) {
+    if (inside(relocateButton(), x, y)) {
+      actions.cancelRelocate();
+      return;
+    }
+    for (let i = 0; i < state.buildings.length; i++) {
+      if (inside(plotRect(i), x, y)) {
+        if (!state.buildings[i]) actions.relocate(i);
+        else actions.cancelRelocate();
+        return;
+      }
+    }
+    actions.cancelRelocate();
+    return;
+  }
+
   // A panel is open: its buttons and cards answer before the plots do.
   if (state.selectedPlot >= 0) {
     const building = state.buildings[state.selectedPlot];
@@ -163,6 +187,11 @@ function handleClick(state, x, y, actions) {
         return;
       }
     } else {
+      if (RELOCATABLE_TYPES.includes(building.type) && inside(relocateButton(), x, y)) {
+        if (state.relocatingPlot >= 0) actions.cancelRelocate();
+        else actions.startRelocate();
+        return;
+      }
       for (const button of priceTierButtons()) {
         if (inside(button, x, y)) {
           actions.setTier(button.id);
