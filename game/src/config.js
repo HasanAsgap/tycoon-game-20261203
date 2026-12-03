@@ -41,6 +41,28 @@ export const WAITER_WAGE = 4;
 export const MAX_COOKS = 1;
 export const MAX_WAITERS = 2;
 
+// Price tiers: the per-stall pricing lever. Budget undercuts (-20%) and
+// customers tolerate queues better; Premium charges +25% but customers
+// are pickier (shorter patience, a bigger reputation hit when they walk
+// away). Normal is the round-2 behaviour and the default.
+export const PRICE_TIERS = {
+  budget: { key: 'budget', label: 'Budget', mult: 0.8, patienceMult: 1.5, label2: '−20% price · patient queues' },
+  normal: { key: 'normal', label: 'Normal', mult: 1, patienceMult: 1, label2: 'standard price' },
+  premium: { key: 'premium', label: 'Premium', mult: 1.25, patienceMult: 0.65, label2: '+25% price · picky customers' },
+};
+export const PRICE_TIER_ORDER = ['budget', 'normal', 'premium'];
+export const PREMIUM_WALK_REP_EXTRA = -0.03; // extra rep hit when a premium queuer walks away
+
+// Plot adjacency: neighbours in the same row unlock a rush synergy.
+// Kopi next to Warung Mie is the Morning Combo (+15% sale price in the
+// morning rush); Toko Roti next to Resto Senja is the Evening Pair (+15%
+// in the evening rush). Placement — not just what you build — matters.
+export const SYNERGY_BONUS = 1.15;
+export const SYNERGY_PAIRS = [
+  { a: 'coffee', b: 'noodle', rush: 'morning', name: 'Morning Combo' },
+  { a: 'bakery', b: 'resto', rush: 'evening', name: 'Evening Pair' },
+];
+
 // Upgrade: cost is ~1.5x base price per level step, speed +60%, price +25%.
 export const UPGRADE_COST_MULT = 1.5;
 export const UPGRADE_SPEED_MULT = 1.6;
@@ -76,7 +98,7 @@ export const BUILDING_TYPES = {
     key: 'coffee',
     name: 'Gerobak Kopi',
     short: 'Coffee Cart',
-    sign: 'KOPI',
+    sign: 'GEROBAK KOPI',
     want: 'coffee',
     cost: 80,
     price: 4,
@@ -91,7 +113,7 @@ export const BUILDING_TYPES = {
     key: 'noodle',
     name: 'Warung Mie',
     short: 'Noodle Stall',
-    sign: 'MIE AYAM',
+    sign: 'WARUNG MIE',
     want: 'noodle',
     cost: 200,
     price: 9,
@@ -106,7 +128,7 @@ export const BUILDING_TYPES = {
     key: 'bakery',
     name: 'Toko Roti',
     short: 'Bakery',
-    sign: 'ROTI HANGAT',
+    sign: 'TOKO ROTI',
     want: 'bread',
     cost: 500,
     price: 18,

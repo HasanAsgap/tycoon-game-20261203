@@ -3,17 +3,61 @@
 
 import {
   BUILDING_TYPES, COOK_WAGE, DAILY_RENT, GOAL_NET_WORTH, MAX_LEVEL,
-  RENT_PER_BUILDING, REP_PER_STAR_PRICE, SELL_REFUND, UPGRADE_COST_MULT,
-  UPGRADE_PRICE_MULT, UPGRADE_SPEED_MULT, WAITER_WAGE, clamp, money,
+  PRICE_TIERS, QUEUE_PATIENCE, RENT_PER_BUILDING, REP_PER_STAR_PRICE,
+  SELL_REFUND, SYNERGY_BONUS, SYNERGY_PAIRS, UPGRADE_COST_MULT,
+  UPGRADE_PRICE_MULT, UPGRADE_SPEED_MULT, WAITER_WAGE, clamp, money, rushFor,
 } from './config.js';
 
+// Adjacency synergy for this building right now: the paired type must sit
+// on a neighbouring plot in the same row, and the matching rush must be
+// running. Returns { active, name, rush, mult } — when the pair exists
+// but its rush is not running, active is false and name/rush still say
+// which synergy is waiting, so the panel can show it in grey.
+export function adjacencyBonus(state, building) {
+  const none = { active: false, name: '', rush: '', mult: 1 };
+  const rush = rushFor(state.timeOfDay);
+  for (const pair of SYNERGY_PAIRS) {
+    if (building.type !== pair.a && building.type !== pair.b) continue;
+    const otherType = building.type === pair.a ? pair.b : pair.a;
+    const col = building.plot % 6;
+    for (const d of [-1, 1]) {
+      const nc = col + d;
+      if (nc < 0 || nc > 5) continue;
+      const neighbour = state.buildings[building.plot + d];
+      if (neighbour && neighbour.type === otherType) {
+        if (pair.rush === rush.key) {
+          return { active: true, name: pair.name, rush: pair.rush, mult: SYNERGY_BONUS };
+        }
+        return { active: false, name: pair.name, rush: pair.rush, mult: 1 };
+      }
+    }
+  }
+  return none;
+}
+
 // A building's selling price right now: base price, +25% per level above 1,
-// +8% per reputation star above the first, rounded to whole dollars.
+// +8% per reputation star above the first, times the price tier
+// (Budget 0.8x / Normal 1x / Premium 1.25x) and any active rush synergy
+// (+15%), rounded to whole dollars.
 export function salePrice(state, building) {
+  return priceWithTier(state, building, building.tier || 'normal');
+}
+
+export function priceWithTier(state, building, tier) {
   const type = BUILDING_TYPES[building.type];
   const levelBonus = Math.pow(UPGRADE_PRICE_MULT, building.level - 1);
   const repBonus = 1 + (state.rep - 1) * REP_PER_STAR_PRICE;
-  return Math.max(1, Math.round(type.price * levelBonus * repBonus));
+  const tierMult = (PRICE_TIERS[tier] || PRICE_TIERS.normal).mult;
+  const synergy = adjacencyBonus(state, building);
+  return Math.max(1, Math.round(type.price * levelBonus * repBonus * tierMult * synergy.mult));
+}
+
+// How patient a customer queuing at this building is: Premium customers
+// give up sooner, Budget customers wait longer. Normal is the round-2
+// behaviour (9 seconds).
+export function queuePatience(building) {
+  const tier = PRICE_TIERS[building.tier || 'normal'] || PRICE_TIERS.normal;
+  return QUEUE_PATIENCE * tier.patienceMult;
 }
 
 // How long one serving takes at this building, in seconds.

@@ -4,15 +4,16 @@
 
 import {
   BUILDING_TYPES, BOTTOM_H, DAY_END_HOUR, DAY_START_HOUR, GOAL_NET_WORTH,
-  MAX_COOKS, MAX_LEVEL, MAX_WAITERS, PLOT_H, PLOT_W, ROAD_H, ROAD_Y, TOP_H,
-  VIEW_H, VIEW_W, clamp, money, plotRect, rushFor,
+  MAX_COOKS, MAX_LEVEL, MAX_WAITERS, PLOT_H, PLOT_W, PRICE_TIERS, ROAD_H,
+  ROAD_Y, TOP_H, VIEW_H, VIEW_W, clamp, money, plotRect, rushFor,
 } from './config.js';
 import { buildingStatus, freeSpots } from './buildings.js';
-import { goalProgress, netWorth } from './economy.js';
+import { adjacencyBonus, goalProgress, netWorth } from './economy.js';
 import { queuePosition, seatPosition } from './customers.js';
 import {
   CARD_W, KEEP_PLAYING_BUTTON, NEXT_DAY_BUTTON, PANEL, START_BUTTON,
   TOP_BUTTONS, TRY_AGAIN_BUTTON, paletteCardRect, panelButtons,
+  priceTierButtons,
 } from './input.js';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -52,8 +53,9 @@ function star(ctx, cx, cy, r, color) {
   ctx.fill();
 }
 
-function drawFigure(ctx, x, y, shirt, skin, hat, scale, apron) {
+function drawFigure(ctx, x, y, shirt, skin, hat, scale, apron, swing, bag) {
   const s = scale || 1;
+  const sw = swing || 0;
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s, s);
@@ -65,6 +67,15 @@ function drawFigure(ctx, x, y, shirt, skin, hat, scale, apron) {
   ctx.lineTo(-4, 0);
   ctx.moveTo(3, -8);
   ctx.lineTo(4, 0);
+  ctx.stroke();
+  // Arms, swinging with the walk — no more armless capsule pawns.
+  ctx.strokeStyle = shirt;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  ctx.moveTo(-7, -18);
+  ctx.lineTo(-10 - sw * 4, -8);
+  ctx.moveTo(7, -18);
+  ctx.lineTo(10 + sw * 4, -8);
   ctx.stroke();
   // Body.
   ctx.fillStyle = shirt;
@@ -78,6 +89,17 @@ function drawFigure(ctx, x, y, shirt, skin, hat, scale, apron) {
   if (apron) {
     ctx.fillStyle = '#f4ead8';
     ctx.fillRect(-5, -18, 10, 12);
+  }
+  // A shopping bag for some customers.
+  if (bag && !apron) {
+    ctx.fillStyle = '#8a5a1a';
+    ctx.fillRect(9, -10, 7, 9);
+    ctx.strokeStyle = '#5b4a8a';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(10, -10);
+    ctx.quadraticCurveTo(12, -14, 15, -10);
+    ctx.stroke();
   }
   // Head.
   ctx.fillStyle = skin;
@@ -240,11 +262,77 @@ function drawStreet(ctx, state) {
     ctx.ellipse(cx, cy, r, r * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
   }
-  // Sidewalk curb along the road edge.
+  // Sidewalk curb along the road edge, with a worn tick texture.
   ctx.fillStyle = '#7a6248';
   ctx.fillRect(0, ROAD_Y - 10, VIEW_W, 10);
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.fillRect(0, ROAD_Y - 2, VIEW_W, 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  for (let x = 30; x < VIEW_W; x += 60) {
+    ctx.fillRect(x, ROAD_Y - 9, 3, 8);
+  }
+  // Sidewalk props along the visible road band (y 500–590, above the
+  // bottom panel): streetlights, potted plants, a parked bike — the
+  // lower road is no longer empty asphalt.
+  const lampGlow = (x, y) => {
+    const g = ctx.createRadialGradient(x, y, 2, x, y, 30);
+    g.addColorStop(0, 'rgba(255, 200, 100, 0.45)');
+    g.addColorStop(1, 'rgba(255, 200, 100, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, 30, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  const streetlight = (x, baseY) => {
+    ctx.fillStyle = '#2d2a33';
+    ctx.fillRect(x - 2, baseY - 52, 4, 52);
+    ctx.fillStyle = '#3a3348';
+    ctx.fillRect(x - 10, baseY - 56, 20, 5);
+    lampGlow(x, baseY - 52);
+    ctx.fillStyle = '#ffd94d';
+    ctx.beginPath();
+    ctx.arc(x, baseY - 52, 5, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  streetlight(84, 566);
+  streetlight(1240, 566);
+  const pottedPlant = (x, y) => {
+    ctx.fillStyle = '#c0392b';
+    ctx.beginPath();
+    ctx.moveTo(x - 9, y - 10);
+    ctx.lineTo(x + 9, y - 10);
+    ctx.lineTo(x + 7, y);
+    ctx.lineTo(x - 7, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#2ecc71';
+    ctx.beginPath();
+    ctx.arc(x - 5, y - 15, 6, 0, Math.PI * 2);
+    ctx.arc(x + 5, y - 15, 6, 0, Math.PI * 2);
+    ctx.arc(x, y - 21, 6, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  pottedPlant(330, 580);
+  pottedPlant(700, 580);
+  pottedPlant(1000, 580);
+  // A parked bike leaning by the curb.
+  const bikeX = 1120;
+  const bikeY = 576;
+  ctx.strokeStyle = '#2d2a33';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(bikeX - 14, bikeY, 9, 0, Math.PI * 2);
+  ctx.arc(bikeX + 14, bikeY, 9, 0, Math.PI * 2);
+  ctx.moveTo(bikeX - 14, bikeY);
+  ctx.lineTo(bikeX - 2, bikeY - 12);
+  ctx.lineTo(bikeX + 14, bikeY);
+  ctx.moveTo(bikeX - 2, bikeY - 12);
+  ctx.lineTo(bikeX + 6, bikeY - 12);
+  ctx.moveTo(bikeX + 6, bikeY - 12);
+  ctx.lineTo(bikeX + 14, bikeY);
+  ctx.stroke();
+  ctx.fillStyle = '#e74c3c';
+  ctx.fillRect(bikeX - 6, bikeY - 16, 14, 4);
   // Road: warm dark asphalt with amber centre dashes.
   const road = ctx.createLinearGradient(0, ROAD_Y, 0, ROAD_Y + ROAD_H);
   road.addColorStop(0, '#3a2b33');
@@ -366,12 +454,22 @@ function drawMenuBoard(ctx, x, y) {
   }
 }
 
-// Glowing golden sign text on a fascia: the level-3 marker.
+// Glowing golden sign text on a dark fascia plaque: the level-3 marker.
+// The plaque is the fix for the pale-on-pale bakery sign — gold text
+// always sits on dark wood now, never on a light shopfront.
 function drawGoldenSign(ctx, cx, y, labelText, size) {
   ctx.save();
   ctx.font = `800 ${size}px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  const w = ctx.measureText(labelText).width + 18;
+  ctx.fillStyle = 'rgba(23,20,31,0.92)';
+  roundRect(ctx, cx - w / 2, y - size / 2 - 5, w, size + 10, 5);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,217,77,0.55)';
+  ctx.lineWidth = 1;
+  roundRect(ctx, cx - w / 2, y - size / 2 - 5, w, size + 10, 5);
+  ctx.stroke();
   ctx.shadowColor = 'rgba(255, 200, 80, 0.9)';
   ctx.shadowBlur = 12;
   ctx.fillStyle = '#ffd94d';
@@ -431,6 +529,92 @@ function drawSmoke(ctx, x, y, phase) {
   }
 }
 
+// Level-1 micro-details, so a fresh stall reads as a real little business
+// instead of a bare rectangle: parasol + handlebar on the coffee cart,
+// a steaming pot and a stool at the noodle stand, a bread basket and a
+// stool at the bakery, a potted plant at the resto door.
+function drawParasol(ctx, x, y, color) {
+  ctx.strokeStyle = '#3a3348';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x, y - 34);
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y - 34, 20, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.beginPath();
+  ctx.arc(x, y - 34, 20, Math.PI, Math.PI * 1.5);
+  ctx.fill();
+}
+
+function drawHandlebar(ctx, x, y) {
+  ctx.strokeStyle = '#3a3348';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + 14, y);
+  ctx.stroke();
+  ctx.fillStyle = '#241f2e';
+  ctx.beginPath();
+  ctx.arc(x + 15, y - 3, 3, 0, Math.PI * 2);
+  ctx.arc(x + 15, y + 3, 3, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawPot(ctx, x, y, phase) {
+  ctx.fillStyle = '#3a3348';
+  roundRect(ctx, x - 11, y - 8, 22, 12, 4);
+  ctx.fill();
+  ctx.fillStyle = '#c0392b';
+  ctx.fillRect(x - 11, y - 10, 22, 4);
+  drawSteam(ctx, x, y - 10, phase);
+}
+
+function drawStool(ctx, x, y) {
+  ctx.fillStyle = '#8a5a1a';
+  ctx.fillRect(x - 9, y - 4, 18, 4);
+  ctx.fillStyle = '#3a3348';
+  ctx.fillRect(x - 7, y, 3, 8);
+  ctx.fillRect(x + 4, y, 3, 8);
+}
+
+function drawBasket(ctx, x, y) {
+  ctx.fillStyle = '#8a5a1a';
+  ctx.beginPath();
+  ctx.moveTo(x - 12, y - 6);
+  ctx.lineTo(x + 12, y - 6);
+  ctx.lineTo(x + 9, y + 4);
+  ctx.lineTo(x - 9, y + 4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#d98e32';
+  ctx.beginPath();
+  ctx.ellipse(x - 6, y - 7, 6, 4, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + 1, y - 8, 6, 4, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + 7, y - 7, 5, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawPlant(ctx, x, y) {
+  ctx.fillStyle = '#c0392b';
+  ctx.beginPath();
+  ctx.moveTo(x - 7, y - 8);
+  ctx.lineTo(x + 7, y - 8);
+  ctx.lineTo(x + 5, y);
+  ctx.lineTo(x - 5, y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#2ecc71';
+  ctx.beginPath();
+  ctx.arc(x - 4, y - 12, 5, 0, Math.PI * 2);
+  ctx.arc(x + 4, y - 12, 5, 0, Math.PI * 2);
+  ctx.arc(x, y - 17, 5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function drawBuilding(ctx, state, building) {
   const rect = plotRect(building.plot);
   const type = BUILDING_TYPES[building.type];
@@ -458,6 +642,10 @@ function drawBuilding(ctx, state, building) {
     ctx.arc(cx - 28, base, 10, 0, Math.PI * 2);
     ctx.arc(cx + 28, base, 10, 0, Math.PI * 2);
     ctx.fill();
+    // Level 1 reads as a cart, not a rectangle: a parasol over the pot.
+    // The handlebar is part of the cart at every level.
+    if (lv === 1) drawParasol(ctx, cx - 62, base - 6, '#f4ead8');
+    drawHandlebar(ctx, cx + 48, base - 22);
     if (lv >= 2) {
       if (lv >= 3) drawPavilion(ctx, cx, base - 78, 128, type.awning, type.color);
       else drawAwning(ctx, cx - 56, base - 78, 112, type.awning, type.color);
@@ -472,7 +660,7 @@ function drawBuilding(ctx, state, building) {
     if (lv >= 3) {
       // The golden sign hangs just under the awning, above the seated
       // customers' heads — never down where they sit and cover it.
-      drawGoldenSign(ctx, cx, base - 62, 'KOPI', 13);
+      drawGoldenSign(ctx, cx, base - 62, 'GEROBAK KOPI', 12);
       drawSmoke(ctx, cx, base - 92, phase);
       drawTable(ctx, cx + 80, base - 2);
     }
@@ -494,6 +682,10 @@ function drawBuilding(ctx, state, building) {
     ctx.fill();
     drawCravingIcon(ctx, cx, base - 98, 'noodle', 1.6);
     drawSteam(ctx, cx + 40, base - 66, phase);
+    // Level 1: a steaming pot on the side and a stool for the cook.
+    // The pot stays at every level; the stool only fits at level 1.
+    drawPot(ctx, cx - 58, base - 30, phase);
+    if (lv === 1) drawStool(ctx, cx + 62, base - 4);
     if (lv >= 2) {
       if (lv >= 3) drawPavilion(ctx, cx, base - 86, 168, type.awning, type.color);
       else drawAwning(ctx, cx - 76, base - 86, 152, type.awning, type.color);
@@ -504,7 +696,7 @@ function drawBuilding(ctx, state, building) {
     if (lv >= 3) {
       // The golden sign hangs just under the awning, above the seated
       // customers' heads — never down where they sit and cover it.
-      drawGoldenSign(ctx, cx, base - 62, 'MIE AYAM', 12);
+      drawGoldenSign(ctx, cx, base - 62, 'WARUNG MIE', 12);
       drawSmoke(ctx, cx + 40, base - 66, phase);
       drawTable(ctx, cx + 80, base - 2);
     }
@@ -528,6 +720,11 @@ function drawBuilding(ctx, state, building) {
     ctx.fillStyle = '#f4ead8';
     ctx.fillRect(cx + 14, base - 66, 40, 6);
     ctx.fillRect(cx + 14, base - 54, 40, 6);
+    // Level 1: a basket of warm loaves and a stool by the counter.
+    if (lv === 1) {
+      drawBasket(ctx, cx + 66, base - 10);
+      drawStool(ctx, cx - 68, base - 4);
+    }
     if (lv >= 2) {
       if (lv >= 3) drawPavilion(ctx, cx, base - 100, 168, type.awning, '#e8dcc0');
       else drawAwning(ctx, cx - 76, base - 100, 152, type.awning, '#e8dcc0');
@@ -544,7 +741,7 @@ function drawBuilding(ctx, state, building) {
     if (lv >= 3) {
       // The golden sign hangs just under the awning, above the seated
       // customers' heads — never down where they sit and cover it.
-      drawGoldenSign(ctx, cx, base - 62, 'ROTI HANGAT', 11);
+      drawGoldenSign(ctx, cx, base - 62, 'TOKO ROTI', 11);
       drawSmoke(ctx, cx + 60, base - 128, phase);
       drawTable(ctx, cx + 80, base - 2);
     }
@@ -588,6 +785,8 @@ function drawBuilding(ctx, state, building) {
     ctx.fillStyle = '#3a3348';
     ctx.fillRect(cx - 54, base - 4, 3, 8);
     ctx.fillRect(cx + 52, base - 4, 3, 8);
+    // Level 1: a potted plant by the door.
+    if (lv === 1) drawPlant(ctx, cx + 72, base - 6);
     if (lv >= 2) {
       drawLantern(ctx, cx - 84, base - 70, phase);
       drawLantern(ctx, cx + 84, base - 70, phase);
@@ -634,20 +833,42 @@ function drawBuilding(ctx, state, building) {
 
   // Dedicated label gutter at the top of the plot: the name chip on the
   // left (always shown, gold at max level) and the earned-today chip on
-  // the right (every building that earned today shows one). Seated
-  // customers and staff stand lower down, so nothing covers this text.
+  // the right (every building that earned today shows one). One name per
+  // type everywhere — the full name (Gerobak Kopi, Warung Mie, Toko
+  // Roti, Resto Senja), never the old short sign — and a real gap
+  // between the two chips. A gold ◆ after the name marks an active
+  // rush synergy (dropped when the two chips would otherwise touch).
   const labelY = rect.y + 2;
   const labelH = 18;
-  const nameText = `${type.sign} · Lv${building.level}`;
-  ctx.font = `700 11px ${FONT}`;
-  const nameW = ctx.measureText(nameText).width + 16;
-  ctx.fillStyle = 'rgba(23,20,31,0.88)';
-  roundRect(ctx, rect.x + 4, labelY, nameW, labelH, 9);
-  ctx.fill();
-  text(ctx, nameText, rect.x + 12, labelY + labelH / 2 + 0.5, 11, gold ? '#ffd94d' : '#f4ead8', 700);
+  const synergy = adjacencyBonus(state, building);
+  const nameText = type.sign;
+  let nameSize = 11;
+  ctx.font = `700 ${nameSize}px ${FONT}`;
+  let nameW = ctx.measureText(nameText).width + 16;
+  let todayW = 0;
+  let todayText = '';
   if (building.earnedToday > 0) {
-    const todayText = `today ${money(building.earnedToday)}`;
-    const todayW = ctx.measureText(todayText).width + 16;
+    todayText = `today ${money(building.earnedToday)}`;
+    todayW = ctx.measureText(todayText).width + 16;
+  }
+  let showDiamond = synergy.active;
+  // A 4px gap between the chips still reads as separated; the diamond
+  // only drops when even that would not fit.
+  if (showDiamond && nameW + 14 + todayW + 4 > rect.w - 8) showDiamond = false;
+  if (nameW + todayW + 12 > rect.w - 8) {
+    nameSize = 10;
+    ctx.font = `700 ${nameSize}px ${FONT}`;
+    nameW = ctx.measureText(nameText).width + 16;
+  }
+  const chipW = nameW + (showDiamond ? 14 : 0);
+  ctx.fillStyle = 'rgba(23,20,31,0.88)';
+  roundRect(ctx, rect.x + 4, labelY, chipW, labelH, 9);
+  ctx.fill();
+  text(ctx, nameText, rect.x + 12, labelY + labelH / 2 + 0.5, nameSize, gold ? '#ffd94d' : '#f4ead8', 700);
+  if (showDiamond) {
+    text(ctx, '◆', rect.x + 12 + nameW - 10, labelY + labelH / 2 + 0.5, 11, '#ffd94d', 700);
+  }
+  if (building.earnedToday > 0) {
     ctx.fillStyle = 'rgba(23,20,31,0.88)';
     roundRect(ctx, rect.x + rect.w - 4 - todayW, labelY, todayW, labelH, 9);
     ctx.fill();
@@ -661,20 +882,24 @@ function drawBuilding(ctx, state, building) {
 function drawEmptyPlot(ctx, state, index) {
   const rect = plotRect(index);
   const selected = state.selectedPlot === index;
+  const hovered = state.hoverPlot === index;
+  // Quiet by default — a dim vacant slot, not a loud dashed box — and
+  // bright only when hovered or selected, so built stalls pop.
+  const active = selected || hovered;
   ctx.save();
-  ctx.strokeStyle = selected ? '#ffd94d' : 'rgba(255,255,255,0.55)';
+  ctx.strokeStyle = selected ? '#ffd94d' : active ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.22)';
   ctx.lineWidth = selected ? 3 : 2;
   ctx.setLineDash([10, 8]);
   roundRect(ctx, rect.x + 6, rect.y + 6, rect.w - 12, rect.h - 12, 12);
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.fillStyle = selected ? '#ffd94d' : 'rgba(255,255,255,0.6)';
+  ctx.fillStyle = selected ? '#ffd94d' : active ? 'rgba(255,255,255,0.6)' : 'rgba(255,255,255,0.28)';
   ctx.font = `300 64px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText('+', rect.x + rect.w / 2, rect.y + rect.h / 2 - 12);
-  text(ctx, 'EMPTY PLOT', rect.x + rect.w / 2, rect.y + rect.h / 2 + 34, 13, 'rgba(255,255,255,0.75)', 600, 'center');
-  text(ctx, 'click to build', rect.x + rect.w / 2, rect.y + rect.h / 2 + 54, 12, 'rgba(255,255,255,0.5)', 400, 'center');
+  text(ctx, 'EMPTY PLOT', rect.x + rect.w / 2, rect.y + rect.h / 2 + 34, 13, active ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.32)', 600, 'center');
+  text(ctx, 'click to build', rect.x + rect.w / 2, rect.y + rect.h / 2 + 54, 12, active ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.22)', 400, 'center');
   ctx.restore();
 }
 
@@ -691,7 +916,7 @@ function drawCustomer(ctx, state, customer) {
     ctx.arc(customer.x, y - 18, 20, 0, Math.PI * 2);
     ctx.stroke();
   }
-  drawFigure(ctx, customer.x, y, customer.shirt, customer.skin, customer.isVip ? 'none' : customer.hat, 1, false);
+  drawFigure(ctx, customer.x, y, customer.shirt, customer.skin, customer.isVip ? 'none' : customer.hat, 1, false, Math.sin(customer.bob), customer.bag);
   if (customer.isVip) {
     ctx.fillStyle = '#241f2e';
     ctx.fillRect(customer.x - 7, y - 40, 14, 10);
@@ -879,10 +1104,42 @@ function drawBuildingPanel(ctx, state, building) {
   ctx.lineWidth = 2;
   roundRect(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, 12);
   ctx.stroke();
-  text(ctx, `${status.name}  ·  Level ${status.level}/${status.maxLevel}  ·  Plot ${building.plot + 1}`, PANEL.x + 20, PANEL.y + 18, 18, '#f4ead8', 800);
-  text(ctx, `sells ${money(status.price)} a plate  ·  ${status.serveSeconds.toFixed(1)}s a serving  ·  ${status.busy}/${status.spots} busy  ·  ${status.queued} queuing`, PANEL.x + 20, PANEL.y + 44, 14, '#b8b2c4', 400);
-  text(ctx, `earned today ${money(status.earnedToday)}  ·  staff: ${status.cooks} cook, ${status.waiters} waiter${status.waiters === 1 ? '' : 's'}  ·  wages ${money(status.wages)}/day`, PANEL.x + 20, PANEL.y + 66, 14, '#b8b2c4', 400);
-  text(ctx, `invested ${money(building.invested)} — sell back for ${money(status.sellValue)}`, PANEL.x + 20, PANEL.y + 88, 14, '#8fe3b0', 600);
+  text(ctx, `${status.name}  ·  Level ${status.level}/${status.maxLevel}  ·  Plot ${building.plot + 1}`, PANEL.x + 20, PANEL.y + 16, 18, '#f4ead8', 800);
+  // Synergy, right-aligned on the header line: gold while it pays out,
+  // grey while its rush is still coming.
+  if (status.synergy.name) {
+    const synText = status.synergy.active
+      ? `★ SYNERGY ${status.synergy.name} +15% now`
+      : `Synergy: ${status.synergy.name} (+15% ${status.synergy.rush}s)`;
+    text(ctx, synText, PANEL.x + PANEL.w - 20, PANEL.y + 16, 14, status.synergy.active ? '#ffd94d' : '#9a93ad', 700, 'right');
+  }
+  text(ctx, `sells ${money(status.price)} a plate  ·  ${status.serveSeconds.toFixed(1)}s a serving  ·  ${status.busy}/${status.spots} busy  ·  ${status.queued} queuing`, PANEL.x + 20, PANEL.y + 40, 14, '#b8b2c4', 400);
+  text(ctx, `earned today ${money(status.earnedToday)}  ·  staff: ${status.cooks} cook, ${status.waiters} waiter${status.waiters === 1 ? '' : 's'}  ·  wages ${money(status.wages)}/day`, PANEL.x + 20, PANEL.y + 62, 14, '#b8b2c4', 400);
+  text(ctx, `invested ${money(building.invested)} — sell back for ${money(status.sellValue)}`, PANEL.x + 20, PANEL.y + 84, 14, '#8fe3b0', 600);
+
+  // Price-tier row: Budget / Normal / Premium, each showing the price
+  // it would sell at — the trade-off is right there on the buttons.
+  text(ctx, 'PRICE', PANEL.x + 20, PANEL.y + 119, 13, '#f4ead8', 700);
+  const tierButtons = priceTierButtons();
+  const tierDefs = [
+    { id: 'budget', label: 'BUDGET' },
+    { id: 'normal', label: 'NORMAL' },
+    { id: 'premium', label: 'PREMIUM' },
+  ];
+  for (let i = 0; i < tierButtons.length; i++) {
+    const b = tierButtons[i];
+    const def = tierDefs[i];
+    const active = status.tier === def.id;
+    ctx.fillStyle = active ? '#ffd94d' : 'rgba(255,255,255,0.07)';
+    roundRect(ctx, b.x, b.y, b.w, b.h, 7);
+    ctx.fill();
+    ctx.strokeStyle = active ? '#ffd94d' : 'rgba(255,255,255,0.25)';
+    ctx.lineWidth = 1.5;
+    roundRect(ctx, b.x, b.y, b.w, b.h, 7);
+    ctx.stroke();
+    text(ctx, `${def.label} ${money(status.tierPrices[def.id])}`, b.x + b.w / 2, b.y + b.h / 2 + 0.5, 13, active ? '#241f2e' : '#f4ead8', 700, 'center');
+  }
+  text(ctx, PRICE_TIERS[status.tier].label2, PANEL.x + PANEL.w - 20, PANEL.y + 119, 12, '#b8b2c4', 400, 'right');
 
   const buttons = panelButtons();
   const cookMaxed = status.cooks >= MAX_COOKS;
@@ -911,8 +1168,8 @@ function drawBuildingPanel(ctx, state, building) {
     ctx.lineWidth = 1.5;
     roundRect(ctx, b.x, b.y, b.w, b.h, 8);
     ctx.stroke();
-    text(ctx, label.title, b.x + b.w / 2, b.y + 18, 14, maxed ? '#8fe3b0' : enabled ? '#f4ead8' : '#8a8496', 700, 'center');
-    text(ctx, label.sub, b.x + b.w / 2, b.y + 38, 11, '#b8b2c4', 400, 'center');
+    text(ctx, label.title, b.x + b.w / 2, b.y + 14, 13, maxed ? '#8fe3b0' : enabled ? '#f4ead8' : '#8a8496', 700, 'center');
+    text(ctx, label.sub, b.x + b.w / 2, b.y + 30, 10, '#b8b2c4', 400, 'center');
   }
 }
 
@@ -940,8 +1197,15 @@ function drawTooltip(ctx, state) {
 function drawCoinsAndFloats(ctx, state) {
   for (const coin of state.coins) {
     const t = coin.t;
-    const x = coin.x + (coin.tx - coin.x) * t;
-    const y = coin.y + (coin.ty - coin.y) * t - Math.sin(t * Math.PI) * 60;
+    // Quadratic bezier: the coin dips down from the stall, then rises
+    // steeply into the money counter from the LEFT — so it never
+    // crosses the HUD sub-header strip ("today +$..." / "served ..."),
+    // which sits at x 210+, y 22–60.
+    const cx = (coin.x + coin.tx) / 2;
+    const cy = coin.y + 90;
+    const u = 1 - t;
+    const x = u * u * coin.x + 2 * u * t * cx + t * t * coin.tx;
+    const y = u * u * coin.y + 2 * u * t * cy + t * t * coin.ty;
     ctx.fillStyle = '#ffd94d';
     ctx.beginPath();
     ctx.arc(x, y, 9, 0, Math.PI * 2);
@@ -1064,10 +1328,10 @@ function drawTitle(ctx, state) {
     ctx.fill();
   }
   const miniStalls = [
-    { x: 120, color: '#2e8b8b', awning: '#f4ead8', sign: 'KOPI' },
-    { x: 280, color: '#c0392b', awning: '#f6d365', sign: 'MIE' },
-    { x: 1000, color: '#d98e32', awning: '#8e6cc8', sign: 'ROTI' },
-    { x: 1160, color: '#5b4a8a', awning: '#e8b64c', sign: 'SENJA' },
+    { x: 120, color: '#2e8b8b', awning: '#f4ead8', sign: 'GEROBAK KOPI' },
+    { x: 280, color: '#c0392b', awning: '#f6d365', sign: 'WARUNG MIE' },
+    { x: 1000, color: '#d98e32', awning: '#8e6cc8', sign: 'TOKO ROTI' },
+    { x: 1160, color: '#5b4a8a', awning: '#e8b64c', sign: 'RESTO SENJA' },
   ];
   for (const stall of miniStalls) {
     const bx = stall.x - 60;
@@ -1079,7 +1343,7 @@ function drawTitle(ctx, state) {
     drawLantern(ctx, bx - 4, by + 20, phase + stall.x);
     drawLantern(ctx, bx + 124, by + 20, phase + stall.x);
     ctx.fillStyle = '#ffd94d';
-    ctx.font = `800 13px ${FONT}`;
+    ctx.font = `800 10px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(stall.sign, stall.x, by + 36);
@@ -1091,7 +1355,7 @@ function drawTitle(ctx, state) {
     { x: 1080, shirt: '#f39c12', hat: 'none' },
   ];
   for (const s of strollers) {
-    drawFigure(ctx, s.x, 786 + Math.sin(phase + s.x) * 1.5, s.shirt, '#e0ac69', s.hat, 1, false);
+    drawFigure(ctx, s.x, 786 + Math.sin(phase + s.x) * 1.5, s.shirt, '#e0ac69', s.hat, 1, false, Math.sin(phase + s.x) * 0.6, false);
   }
   // A quiet street silhouette behind the title.
   ctx.fillStyle = 'rgba(23,20,31,0.55)';

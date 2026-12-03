@@ -2,9 +2,12 @@
 // A building is plain data; this module owns creating it and changing it.
 
 import {
-  BUILDING_TYPES, MAX_COOKS, MAX_LEVEL, MAX_WAITERS, clamp,
+  BUILDING_TYPES, MAX_COOKS, MAX_LEVEL, MAX_WAITERS, PRICE_TIER_ORDER, clamp,
 } from './config.js';
-import { dailyWages, salePrice, serveSeconds, servingSpots, upgradeCost } from './economy.js';
+import {
+  adjacencyBonus, dailyWages, priceWithTier, salePrice, serveSeconds,
+  servingSpots, upgradeCost,
+} from './economy.js';
 
 export function createBuilding(typeKey, plotIndex) {
   const type = BUILDING_TYPES[typeKey];
@@ -14,6 +17,7 @@ export function createBuilding(typeKey, plotIndex) {
     level: 1,
     cooks: 0,
     waiters: 0,
+    tier: 'normal', // price tier: 'budget' | 'normal' | 'premium'
     invested: type.cost,
     earnedToday: 0,
     // Serving slots: { customer, progress, total } or null.
@@ -45,6 +49,14 @@ export function buyBuilding(state, plotIndex, typeKey) {
   const building = createBuilding(typeKey, plotIndex);
   state.buildings[plotIndex] = building;
   return building;
+}
+
+// Switch this building's price tier. Returns true when it changed.
+export function setPriceTier(building, tier) {
+  if (!PRICE_TIER_ORDER.includes(tier)) return false;
+  if (building.tier === tier) return false;
+  building.tier = tier;
+  return true;
 }
 
 // Raise one level. Returns true when the upgrade happened.
@@ -143,11 +155,17 @@ export function tickServing(state, building, dt, onServed) {
 export function buildingStatus(state, building) {
   const type = BUILDING_TYPES[building.type];
   const busy = building.slots.filter((s) => s !== null).length;
+  const synergy = adjacencyBonus(state, building);
+  const tierPrices = {};
+  for (const t of PRICE_TIER_ORDER) tierPrices[t] = priceWithTier(state, building, t);
   return {
     name: type.name,
     level: building.level,
     maxLevel: MAX_LEVEL,
     price: salePrice(state, building),
+    tier: building.tier || 'normal',
+    tierPrices,
+    synergy,
     serveSeconds: serveSeconds(building),
     spots: servingSpots(building),
     busy,

@@ -4,12 +4,18 @@
 // happy — or waits, gives up, and leaves with a grey cloud.
 
 import {
-  BUILDING_TYPES, CRAVINGS, MAX_QUEUE_PER_BUILDING, QUEUE_PATIENCE,
-  ROAD_Y, SERVE_WALK_SPEED, WALK_SPEED, clamp, cravingWeight, pickWeighted,
-  plotRect,
+  BUILDING_TYPES, CRAVINGS, MAX_QUEUE_PER_BUILDING,
+  PREMIUM_WALK_REP_EXTRA, QUEUE_PATIENCE, ROAD_Y, SERVE_WALK_SPEED,
+  WALK_SPEED, clamp, cravingWeight, pickWeighted, plotRect,
 } from './config.js';
 import { freeSpots, seatCustomer } from './buildings.js';
-import { recordWalkAway } from './economy.js';
+import { queuePatience, recordWalkAway, salePrice } from './economy.js';
+
+// The road band customers walk in. When a bottom panel is open the lane
+// shrinks to the visible strip above the panel (y 545–585), so an open
+// drawer never slices a customer's umbrella or thought bubble.
+export const WALK_LANE_OPEN = { min: 545, max: 585 };
+export const WALK_LANE_CLOSED = { min: ROAD_Y + 40, max: ROAD_Y + 190 };
 
 const HATS = ['cap', 'beanie', 'wide', 'none'];
 const SHIRT_COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c', '#e67e22', '#fd79a8'];
@@ -19,8 +25,9 @@ let nextId = 1;
 
 export function createCustomer(rng, want, isVip) {
   const fromLeft = rng() < 0.5;
+  const id = nextId++;
   return {
-    id: nextId++,
+    id,
     want, // 'coffee' | 'noodle' | 'bread' | 'dinner'
     isVip: !!isVip,
     x: fromLeft ? -30 : 1310,
@@ -34,6 +41,12 @@ export function createCustomer(rng, want, isVip) {
     state: 'walking', // walking | toSeat | eating | leaving | gone
     targetPlot: -1,
     queueWait: 0,
+    patience: QUEUE_PATIENCE,
+    queuedTier: null, // price tier of the building this customer queued at
+    // Deterministic from the id — no extra RNG draw, so the seeded
+    // spawn/craving stream stays exactly as the round-2 balance was
+    // verified on. Some customers carry a shopping bag.
+    bag: id % 5 < 2,
     servingAt: null,
     servingSlot: -1,
     mood: 'neutral', // neutral | happy | unhappy
@@ -59,6 +72,8 @@ export function rollCraving(rng, state) {
 }
 
 // Cheapest building serving this craving with a free spot; null when none.
+// "Cheapest" means the effective sale price — a Budget stall undercuts a
+// Premium one of the same type, so pricing really moves the queue.
 export function findOpenBuilding(state, want) {
   let best = null;
   let bestPrice = Infinity;
@@ -66,7 +81,7 @@ export function findOpenBuilding(state, want) {
     if (!b) continue;
     if (BUILDING_TYPES[b.type].want !== want) continue;
     if (freeSpots(b) <= 0) continue;
-    const price = BUILDING_TYPES[b.type].price;
+    const price = salePrice(state, b);
     if (price < bestPrice) {
       bestPrice = price;
       best = b;
@@ -82,7 +97,7 @@ export function findAnyBuilding(state, want) {
   for (const b of state.buildings) {
     if (!b) continue;
     if (BUILDING_TYPES[b.type].want !== want) continue;
-    const price = BUILDING_TYPES[b.type].price;
+    const price = salePrice(state, b);
     if (price < bestPrice) {
       bestPrice = price;
       best = b;
@@ -110,6 +125,11 @@ export function queuePosition(building, queueIndex) {
 export function spawnCustomer(state, isVip) {
   const want = isVip ? 'dinner' : rollCraving(state.rng, state);
   const customer = createCustomer(state.rng, want, isVip);
+  // Spawn in the visible walking lane: above the bottom panel when one
+  // is open, anywhere on the road otherwise.
+  if (state.selectedPlot >= 0) {
+    customer.y = WALK_LANE_OPEN.min + state.rng() * (WALK_LANE_OPEN.max - WALK_LANE_OPEN.min);
+  }
   state.customers.push(customer);
   // Decide at the street end, not mid-street: the customer walks straight
   // to the stall it wants instead of wandering first.
@@ -140,7 +160,12 @@ export function leaveUnhappy(state, customer, reason) {
   customer.mood = 'unhappy';
   customer.cloudTimer = 2.5;
   customer.dir = customer.x < 640 ? -1 : 1;
-  state.rep = clamp(state.rep + (customer.isVip ? -0.5 : -0.05), 1, 5);
+  // A customer who gave up queuing at a Premium stall costs extra
+  // reputation — the price-tier trade-off, paid in stars.
+  let repDelta = customer.isVip ? -0.5 : -0.05;
+  if (reason === 'impatient' && customer.queuedTier === 'premium') repDelta += PREMIUM_WALK_REP_EXTRA;
+  state.rep = clamp(state.rep + repDelta, 1, 5);
+  customer.queuedTier = null;
   recordWalkAway(state);
 }
 
@@ -165,6 +190,10 @@ function chooseDestination(state, customer) {
     customer.targetPlot = any.plot;
     any.queue.push(customer);
     customer.queueWait = 0;
+    // Patience follows the stall's price tier: Budget queues wait
+    // longer, Premium queues give up sooner.
+    customer.patience = queuePatience(any);
+    customer.queuedTier = any.tier || 'normal';
     customer.state = 'queued';
     return;
   }
@@ -176,6 +205,12 @@ function chooseDestination(state, customer) {
 export function updateCustomer(state, customer, dt) {
   customer.bob += dt * 8;
   if (customer.cloudTimer > 0) customer.cloudTimer -= dt;
+  // While a bottom panel is open, walking customers ease up into the
+  // visible lane above the panel instead of walking behind it.
+  if (state.selectedPlot >= 0 && (customer.state === 'walking' || customer.state === 'passing' || customer.state === 'leaving')) {
+    const laneY = clamp(customer.y, WALK_LANE_OPEN.min, WALK_LANE_OPEN.max);
+    customer.y += (laneY - customer.y) * Math.min(1, dt * 3);
+  }
 
   switch (customer.state) {
     case 'walking': {
@@ -225,7 +260,7 @@ export function updateCustomer(state, customer, dt) {
       customer.x += (spot.x - customer.x) * Math.min(1, dt * 4);
       customer.y = spot.y;
       customer.queueWait += dt;
-      if (customer.queueWait > QUEUE_PATIENCE) {
+      if (customer.queueWait > (customer.patience || QUEUE_PATIENCE)) {
         leaveUnhappy(state, customer, 'impatient');
       }
       break;

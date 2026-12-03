@@ -18,14 +18,26 @@ export function paletteCardRect(i) {
 }
 
 // Building-panel buttons, laid out left to right inside the panel.
+// The price-tier row sits above them, so the action row moved down.
 export function panelButtons() {
-  const y = PANEL.y + 118;
+  const y = PANEL.y + 140;
   return [
-    { id: 'upgrade', x: 60, y, w: 190, h: 52 },
-    { id: 'cook', x: 262, y, w: 190, h: 52 },
-    { id: 'waiter', x: 464, y, w: 190, h: 52 },
-    { id: 'sell', x: 666, y, w: 190, h: 52 },
-    { id: 'close', x: 1060, y, w: 160, h: 52 },
+    { id: 'upgrade', x: 60, y, w: 190, h: 40 },
+    { id: 'cook', x: 262, y, w: 190, h: 40 },
+    { id: 'waiter', x: 464, y, w: 190, h: 40 },
+    { id: 'sell', x: 666, y, w: 190, h: 40 },
+    { id: 'close', x: 1060, y, w: 160, h: 40 },
+  ];
+}
+
+// Price-tier toggles: Budget / Normal / Premium, one row above the
+// action buttons, each showing its price for this building.
+export function priceTierButtons() {
+  const y = PANEL.y + 104;
+  return [
+    { id: 'budget', x: 90, y, w: 150, h: 30 },
+    { id: 'normal', x: 250, y, w: 150, h: 30 },
+    { id: 'premium', x: 410, y, w: 150, h: 30 },
   ];
 }
 
@@ -151,6 +163,12 @@ function handleClick(state, x, y, actions) {
         return;
       }
     } else {
+      for (const button of priceTierButtons()) {
+        if (inside(button, x, y)) {
+          actions.setTier(button.id);
+          return;
+        }
+      }
       for (const button of panelButtons()) {
         if (inside(button, x, y)) {
           if (button.id === 'upgrade') actions.upgrade();

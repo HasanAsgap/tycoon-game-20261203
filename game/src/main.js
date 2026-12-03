@@ -8,8 +8,8 @@ import {
 } from './config.js';
 import { closeDay, ingredientCost, netWorth, newDayLedger, recordSale, salePrice } from './economy.js';
 import {
-  buyBuilding, hireStaff, seatCustomer, sellBuilding, tickServing,
-  upgradeBuilding,
+  buyBuilding, hireStaff, seatCustomer, sellBuilding, setPriceTier,
+  tickServing, upgradeBuilding,
 } from './buildings.js';
 import {
   leaveHappy, seatPosition, spawnCustomer, sweepCustomers, updateCustomer,
@@ -193,6 +193,10 @@ const actions = {
     const b = state.buildings[state.selectedPlot];
     if (b && hireStaff(state, b, role)) playPop();
   },
+  setTier: (tier) => {
+    const b = state.buildings[state.selectedPlot];
+    if (b && setPriceTier(b, tier)) playPop();
+  },
   sell: () => {
     if (state.selectedPlot < 0) return;
     sellBuilding(state, state.selectedPlot);
@@ -343,7 +347,9 @@ function applyShot() {
     for (let i = 0; i < 6; i++) {
       const c = spawnCustomer(state, false);
       c.x = 120 + i * 170;
-      c.y = 600 + (i % 3) * 40;
+      // Walking lane above the open palette: y 545–585, so no umbrella
+      // or thought bubble is ever sliced by the panel's top edge.
+      c.y = 545 + (i % 3) * 18;
       c.state = 'walking';
       c.dir = i % 2 === 0 ? 1 : -1;
     }
@@ -406,42 +412,47 @@ function applyShot() {
     buildForShot(1, 'noodle', 2, 1, 1);
     buildForShot(2, 'bakery', 2, 1, 1);
     buildForShot(6, 'resto', 2, 1, 2);
-    buildForShot(7, 'resto', 1, 0, 1);
-    buildForShot(8, 'bakery', 3, 1, 2);
+    buildForShot(7, 'bakery', 3, 1, 2);
+    buildForShot(8, 'resto', 1, 0, 1);
+    // Plot 6's resto sits next to plot 7's bakery (same row): the
+    // Evening Pair synergy is live at 18:00, so the open panel shows
+    // the price toggle, the MAXED staff labels AND the synergy line.
     state.buildings[0].earnedToday = 74;
     state.buildings[1].earnedToday = 162;
     state.buildings[2].earnedToday = 126;
     state.buildings[6].earnedToday = 405;
-    state.buildings[7].earnedToday = 225;
-    state.buildings[8].earnedToday = 216;
+    state.buildings[7].earnedToday = 216;
+    state.buildings[8].earnedToday = 225;
     state.todayIncome = 1208;
     state.todayServed = 47;
     state.todayLost = 1;
     seatShotCustomer('dinner', 6, 0, 0.5);
     seatShotCustomer('dinner', 6, 1, 0.75);
     seatShotCustomer('dinner', 6, 2, 0.3);
-    seatShotCustomer('dinner', 7, 0, 0.6);
-    seatShotCustomer('bread', 8, 0, 0.4);
-    seatShotCustomer('bread', 8, 1, 0.85);
-    // The critic VIP, walking in with a gold ring.
+    seatShotCustomer('bread', 7, 0, 0.4);
+    seatShotCustomer('bread', 7, 1, 0.85);
+    seatShotCustomer('dinner', 8, 0, 0.6);
+    // The critic VIP, walking in with a gold ring — in the lane above
+    // the open panel, never behind it.
     const vip = spawnCustomer(state, true);
     vip.x = 900;
-    vip.y = 620;
+    vip.y = 560;
     vip.state = 'walking';
     vip.dir = -1;
     for (let i = 0; i < 7; i++) {
       const c = spawnCustomer(state, false);
       c.x = 60 + i * 160;
-      c.y = 580 + (i % 3) * 46;
+      c.y = 545 + (i % 3) * 18;
       c.state = 'walking';
       c.dir = i % 2 === 0 ? 1 : -1;
     }
     // +$ floats above the stalls that earned them (plot 6 resto, cx 117;
-    // plot 8 bakery, cx 535), just above the row-2 plots' top gutters
+    // plot 7 bakery, cx 326), just above the row-2 plots' top gutters
     // (row 2 plots start at y 300).
     state.coins.push({ x: 117, y: 340, tx: 150, ty: 36, t: 0.4 });
+    state.coins.push({ x: 326, y: 340, tx: 150, ty: 36, t: 0.55 });
     state.floats.push({ x: 117, y: 296, text: '+$45', life: 0.9 });
-    state.floats.push({ x: 535, y: 296, text: '+$18', life: 0.8 });
+    state.floats.push({ x: 326, y: 296, text: '+$18', life: 0.8 });
     state.selectedPlot = 6; // built plot: the upgrade / hire / sell panel stays open
     state.frozen = true;
     return;
