@@ -14,7 +14,7 @@ import {
 import {
   leaveHappy, seatPosition, spawnCustomer, sweepCustomers, updateCustomer,
 } from './customers.js';
-import { CONDITIONS, dawnAnnouncement, rollCondition, trafficMultiplier } from './events.js';
+import { CONDITIONS, dawnAnnouncement, rollCondition, rollMarket, trafficMultiplier } from './events.js';
 import {
   isMuted, playChime, playCoin, playPop, playWalkAway, playWin, setMuted,
   unlockAudio,
@@ -43,6 +43,7 @@ const state = {
   ledger: newDayLedger(1, 'normal'),
   condition: 'normal',
   conditionName: CONDITIONS.normal.name,
+  market: { scarce: null, plentiful: null }, // today's ingredient market
   announcement: '',
   announcementTimer: 0,
   todayIncome: 0,
@@ -73,6 +74,9 @@ function startDay(day) {
   const condition = rollCondition(state.rng);
   state.condition = condition;
   state.conditionName = CONDITIONS[condition].name;
+  // The ingredient market is rolled right after the condition, from the
+  // same seeded stream, so the same seed replays the same market week.
+  state.market = rollMarket(state.rng, condition);
   state.ledger = newDayLedger(day, CONDITIONS[condition].name);
   state.todayIncome = 0;
   state.todayServed = 0;
@@ -131,7 +135,7 @@ function startGame() {
 function onServed(customer, building) {
   const base = salePrice(state, building);
   const price = customer.isVip ? base * 5 : base;
-  const cogs = ingredientCost(building);
+  const cogs = ingredientCost(state, building);
   building.earnedToday += price;
   state.money += price - cogs;
   state.todayServed += 1;
@@ -321,6 +325,7 @@ function applyShot() {
     state.rep = 3.6;
     state.condition = 'rain';
     state.conditionName = CONDITIONS.rain.name;
+    state.market = { scarce: 'coffee', plentiful: 'bread' }; // rain delays the coffee delivery
     state.announcement = '';
     state.announcementTimer = 0;
     buildForShot(0, 'coffee', 2, 1, 0);
@@ -372,6 +377,9 @@ function applyShot() {
     state.timeOfDay = 1;
     state.condition = 'normal';
     state.conditionName = CONDITIONS.normal.name;
+    // A market day, so the ledger tells the story: coffee scarce (+50%),
+    // noodles plentiful (−30%).
+    state.market = { scarce: 'coffee', plentiful: 'noodle' };
     buildForShot(0, 'coffee', 2, 1, 0);
     buildForShot(1, 'noodle', 1, 0, 1);
     buildForShot(2, 'bakery', 1, 0, 0);
@@ -381,14 +389,15 @@ function applyShot() {
     const ledger = newDayLedger(3, 'normal');
     ledger.incomeByPlot = { 0: 64, 1: 108, 2: 54 };
     ledger.incomeTotal = 226;
-    // 16 coffees x $1 + 12 bowls x $2 + 3 loaves x $4 = $52 ingredients.
-    // Morning coffee rush: more cups than bowls before midday.
-    ledger.ingredients = 52;
+    // 16 coffees x $1.50 (scarce) + 12 bowls x $1.40 (plentiful) + 3
+    // loaves x $4 = $52.80, shown as $53. Morning coffee rush: more
+    // cups than bowls before midday.
+    ledger.ingredients = 52.8;
     ledger.customersServed = 31;
     ledger.customersLost = 2;
     ledger.wages = 10;
     ledger.rent = 27; // $15 base + $4 upkeep x 3 buildings
-    ledger.net = 137;
+    ledger.net = 136.2;
     ledger.netWorth = netWorth(state);
     ledger.condition = 'Normal Day';
     state.ledger = ledger;
@@ -406,6 +415,7 @@ function applyShot() {
     state.rep = 4.1;
     state.condition = 'critic';
     state.conditionName = CONDITIONS.critic.name;
+    state.market = { scarce: null, plentiful: null }; // critic days keep standard prices
     state.announcement = '';
     state.announcementTimer = 0;
     buildForShot(0, 'coffee', 2, 1, 0);
@@ -433,9 +443,10 @@ function applyShot() {
     seatShotCustomer('bread', 7, 1, 0.85);
     seatShotCustomer('dinner', 8, 0, 0.6);
     // The critic VIP, walking in with a gold ring — in the lane above
-    // the open panel, never behind it.
+    // the open panel, never behind it, and clear of the other walkers
+    // (the last one stops at x 1020; the VIP strolls in at 1150).
     const vip = spawnCustomer(state, true);
-    vip.x = 900;
+    vip.x = 1150;
     vip.y = 560;
     vip.state = 'walking';
     vip.dir = -1;

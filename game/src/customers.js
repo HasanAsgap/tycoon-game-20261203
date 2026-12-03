@@ -106,14 +106,26 @@ export function findAnyBuilding(state, want) {
   return best;
 }
 
-// Where a customer stands while being served at a building.
+// Where a customer stands while being served at a building. Seats and
+// staff share one evenly spaced front row across the plot front, so a
+// busy stall never stacks into a clump of overlapping figures: index 0
+// is the cook (when hired), then the serving seats, then the waiters.
+export function frontRowCount(building) {
+  return building.slots.length + (building.cooks > 0 ? 1 : 0) + building.waiters;
+}
+
+export function frontRowX(building, index) {
+  const rect = plotRect(building.plot);
+  const total = frontRowCount(building);
+  const spread = Math.min(168, rect.w - 24);
+  const step = total > 1 ? spread / (total - 1) : 0;
+  return rect.x + rect.w / 2 - spread / 2 + step * index;
+}
+
 export function seatPosition(building, slotIndex) {
   const rect = plotRect(building.plot);
-  const spots = building.slots.length;
-  const spread = Math.min(150, rect.w - 50);
-  const step = spots > 1 ? spread / (spots - 1) : 0;
-  const x = rect.x + rect.w / 2 - spread / 2 + step * slotIndex;
-  return { x, y: rect.y + rect.h - 34 };
+  const staffBefore = building.cooks > 0 ? 1 : 0;
+  return { x: frontRowX(building, staffBefore + slotIndex), y: rect.y + rect.h - 34 };
 }
 
 // Where a queued customer waits, in line outside the building.

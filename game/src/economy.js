@@ -2,10 +2,11 @@
 // Pure arithmetic over the game state; no drawing, no input here.
 
 import {
-  BUILDING_TYPES, COOK_WAGE, DAILY_RENT, GOAL_NET_WORTH, MAX_LEVEL,
-  PRICE_TIERS, QUEUE_PATIENCE, RENT_PER_BUILDING, REP_PER_STAR_PRICE,
-  SELL_REFUND, SYNERGY_BONUS, SYNERGY_PAIRS, UPGRADE_COST_MULT,
-  UPGRADE_PRICE_MULT, UPGRADE_SPEED_MULT, WAITER_WAGE, clamp, money, rushFor,
+  BUILDING_TYPES, COOK_WAGE, DAILY_RENT, GOAL_NET_WORTH, MARKET_LABELS,
+  MARKET_PLENTIFUL_MULT, MARKET_SCARCE_MULT, MAX_LEVEL, PRICE_TIERS,
+  QUEUE_PATIENCE, RENT_PER_BUILDING, REP_PER_STAR_PRICE, SELL_REFUND,
+  SYNERGY_BONUS, SYNERGY_PAIRS, UPGRADE_COST_MULT, UPGRADE_PRICE_MULT,
+  UPGRADE_SPEED_MULT, WAITER_WAGE, clamp, money, rushFor,
 } from './config.js';
 
 // Adjacency synergy for this building right now: the paired type must sit
@@ -86,9 +87,29 @@ export function sellValue(building) {
   return Math.round(building.invested * SELL_REFUND);
 }
 
-// Ingredient (COGS) cost of one serving at this building.
-export function ingredientCost(building) {
-  return BUILDING_TYPES[building.type].cogs || 0;
+// The day's ingredient market, as a multiplier on one serving's
+// ingredient cost: scarce x1.5, plentiful x0.7, anything else x1.
+// A state without a market (old saves, unit checks) pays standard cost.
+export function marketMultiplier(state, want) {
+  const m = state.market;
+  if (!m) return 1;
+  if (m.scarce === want) return MARKET_SCARCE_MULT;
+  if (m.plentiful === want) return MARKET_PLENTIFUL_MULT;
+  return 1;
+}
+
+// Ingredient (COGS) cost of one serving at this building, market-adjusted.
+export function ingredientCost(state, building) {
+  const type = BUILDING_TYPES[building.type];
+  return (type.cogs || 0) * marketMultiplier(state, type.want);
+}
+
+// One-line market note for the banner and the ledger, or '' when the
+// market is off (Critic days) or unknown.
+export function marketNote(state) {
+  const m = state.market;
+  if (!m || !m.scarce || !m.plentiful) return '';
+  return `${MARKET_LABELS[m.scarce]} scarce +50% · ${MARKET_LABELS[m.plentiful]} cheap −30%`;
 }
 
 // Street rent for one day: $15 base plus $4 upkeep per open building,
@@ -145,7 +166,7 @@ export function recordSale(state, building, amount) {
   const plotIndex = building.plot;
   ledger.incomeByPlot[plotIndex] = (ledger.incomeByPlot[plotIndex] || 0) + amount;
   ledger.incomeTotal += amount;
-  ledger.ingredients += ingredientCost(building);
+  ledger.ingredients += ingredientCost(state, building);
   ledger.customersServed += 1;
   state.todayIncome += amount;
 }

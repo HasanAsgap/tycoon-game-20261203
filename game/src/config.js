@@ -63,6 +63,21 @@ export const SYNERGY_PAIRS = [
   { a: 'bakery', b: 'resto', rush: 'evening', name: 'Evening Pair' },
 ];
 
+// Daily ingredient market (fix round 4): each dawn one ingredient is
+// scarce (COGS x1.5) and one is plentiful (COGS x0.7), so a stall's
+// margin moves day to day and the price tier has to move with it.
+// Never both on the same type, never all four scarce, never on a
+// Critic day (the VIP's day keeps standard prices).
+export const MARKET_SCARCE_MULT = 1.5;
+export const MARKET_PLENTIFUL_MULT = 0.7;
+export const MARKET_WANTS = ['coffee', 'noodle', 'bread', 'dinner'];
+export const MARKET_LABELS = {
+  coffee: 'Coffee',
+  noodle: 'Noodles',
+  bread: 'Bread',
+  dinner: 'Dinner',
+};
+
 // Upgrade: cost is ~1.5x base price per level step, speed +60%, price +25%.
 export const UPGRADE_COST_MULT = 1.5;
 export const UPGRADE_SPEED_MULT = 1.6;

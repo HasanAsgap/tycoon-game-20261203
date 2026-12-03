@@ -8,8 +8,8 @@ import {
   ROAD_Y, TOP_H, VIEW_H, VIEW_W, clamp, money, plotRect, rushFor,
 } from './config.js';
 import { buildingStatus, freeSpots } from './buildings.js';
-import { adjacencyBonus, goalProgress, netWorth } from './economy.js';
-import { queuePosition, seatPosition } from './customers.js';
+import { adjacencyBonus, goalProgress, marketNote, netWorth } from './economy.js';
+import { frontRowX, queuePosition, seatPosition } from './customers.js';
 import {
   CARD_W, KEEP_PLAYING_BUTTON, NEXT_DAY_BUTTON, PANEL, START_BUTTON,
   TOP_BUTTONS, TRY_AGAIN_BUTTON, paletteCardRect, panelButtons,
@@ -480,6 +480,27 @@ function drawGoldenSign(ctx, cx, y, labelText, size) {
   ctx.restore();
 }
 
+// A slim chalk menu strip hung in the window gap: the resto's level-2
+// marker, sized to fit exactly between the two window rows (the golden
+// sign takes the same spot at level 3, so the upgrade still reads).
+function drawWallMenu(ctx, cx, y) {
+  ctx.fillStyle = 'rgba(23,20,31,0.95)';
+  roundRect(ctx, cx - 22, y - 8, 44, 16, 3);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,217,77,0.5)';
+  ctx.lineWidth = 1;
+  roundRect(ctx, cx - 22, y - 8, 44, 16, 3);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(244,234,216,0.85)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - 17, y - 3);
+  ctx.lineTo(cx + 17, y - 3);
+  ctx.moveTo(cx - 17, y + 3);
+  ctx.lineTo(cx + 8, y + 3);
+  ctx.stroke();
+}
+
 // Wide striped pavilion canopy on two posts, replacing the plain
 // awning at level 3.
 function drawPavilion(ctx, cx, y, w, colorA, colorB) {
@@ -746,10 +767,36 @@ function drawBuilding(ctx, state, building) {
       drawTable(ctx, cx + 80, base - 2);
     }
   } else {
-    // Resto Senja: tall building, warm windows, terrace tables. No
-    // headroom above the roof for a pavilion, so level 3 is carried by
-    // the glowing golden sign in the window gap, brighter windows,
-    // steam over the terrace and extra tables.
+    // Resto Senja: level 1 is a single-story open-air dining pavilion —
+    // two posts, a low striped awning, a low counter, terrace tables —
+    // about half the height of the two-story facade, so the upgrade
+    // visibly earns its height and light pool.
+    if (lv === 1) {
+      ctx.fillStyle = '#3a3348';
+      ctx.fillRect(cx - 76, base - 64, 4, 64);
+      ctx.fillRect(cx + 72, base - 64, 4, 64);
+      drawAwning(ctx, cx - 78, base - 80, 156, type.awning, type.color);
+      // Dinner-plate emblem set into the awning.
+      ctx.fillStyle = '#f4ead8';
+      ctx.beginPath();
+      ctx.arc(cx, base - 72, 9, 0, Math.PI * 2);
+      ctx.fill();
+      drawCravingIcon(ctx, cx, base - 72, 'dinner', 0.7);
+      // Low counter along the back, warm top edge.
+      ctx.fillStyle = type.color;
+      roundRect(ctx, cx - 70, base - 34, 140, 34, 6);
+      ctx.fill();
+      ctx.fillStyle = '#ffd94d';
+      ctx.fillRect(cx - 70, base - 34, 140, 4);
+      drawLantern(ctx, cx - 62, base - 52, phase);
+      drawLantern(ctx, cx + 62, base - 52, phase);
+      drawPlant(ctx, cx + 72, base - 6);
+      drawTable(ctx, cx - 58, base - 2);
+      drawTable(ctx, cx + 58, base - 2);
+    } else {
+      // Level 2 and 3: the tall two-story facade with warm windows.
+    // Level 3 is carried by the glowing golden sign in the window gap,
+    // brighter windows, steam over the terrace and extra tables.
     ctx.fillStyle = type.color;
     roundRect(ctx, cx - 78, base - 132, 156, 132, 6);
     ctx.fill();
@@ -785,29 +832,35 @@ function drawBuilding(ctx, state, building) {
     ctx.fillStyle = '#3a3348';
     ctx.fillRect(cx - 54, base - 4, 3, 8);
     ctx.fillRect(cx + 52, base - 4, 3, 8);
-    // Level 1: a potted plant by the door.
-    if (lv === 1) drawPlant(ctx, cx + 72, base - 6);
-    if (lv >= 2) {
-      drawLantern(ctx, cx - 84, base - 70, phase);
-      drawLantern(ctx, cx + 84, base - 70, phase);
-      drawMenuBoard(ctx, cx - 84, base - 6);
-      drawTable(ctx, cx + 80, base - 2);
-    }
+    // Level 2: lanterns, a wall menu strip in the window gap and an
+    // extra street table (no ground menu board — the front row of
+    // figures stands there now). Level 3 swaps the menu strip for the
+    // glowing golden sign in the same spot.
+    drawLantern(ctx, cx - 84, base - 70, phase);
+    drawLantern(ctx, cx + 84, base - 70, phase);
+    if (lv === 2) drawWallMenu(ctx, cx, base - 70);
+    drawTable(ctx, cx + 80, base - 2);
     if (lv >= 3) {
       drawGoldenSign(ctx, cx, base - 70, 'RESTO SENJA', 12);
       drawSmoke(ctx, cx, base - 10, phase);
       drawTable(ctx, cx - 80, base - 2);
     }
+    }
   }
 
-  // Staff figures working at the building.
+  // Staff figures working at the building, on the same evenly spaced
+  // front row as the seated customers (cook first, waiters last), so
+  // nobody stacks into a clump at a busy stall.
+  const staffBefore = building.cooks > 0 ? 1 : 0;
   if (building.cooks > 0) {
-    drawFigure(ctx, cx - 62, base - 2, '#f4ead8', '#e0ac69', 'none', 0.9, true);
+    const cookX = frontRowX(building, 0);
+    drawFigure(ctx, cookX, base - 2, '#f4ead8', '#e0ac69', 'none', 0.9, true);
     ctx.fillStyle = '#f4ead8';
-    ctx.fillRect(cx - 68, base - 40, 12, 4);
+    ctx.fillRect(cookX - 6, base - 40, 12, 4);
   }
   for (let w = 0; w < building.waiters; w++) {
-    drawFigure(ctx, cx + 62 - w * 22, base - 2, '#3498db', '#c68642', 'cap', 0.9, true);
+    const waiterX = frontRowX(building, staffBefore + building.slots.length + w);
+    drawFigure(ctx, waiterX, base - 2, '#3498db', '#c68642', 'cap', 0.9, true);
   }
 
   // Serving progress ring in the plot's top-right corner, above the
@@ -876,6 +929,21 @@ function drawBuilding(ctx, state, building) {
   }
   // A small gold star under the name chip marks a max-level building.
   if (gold) star(ctx, rect.x + 12, rect.y + 31, 7, '#ffd94d');
+  ctx.restore();
+}
+
+// Yellow dashed selection border, the same one drawEmptyPlot uses for
+// a selected empty plot — so an open building panel always points at
+// its plot on the street, even with duplicate stalls on it.
+function drawSelectedBorder(ctx, index) {
+  const rect = plotRect(index);
+  ctx.save();
+  ctx.strokeStyle = '#ffd94d';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([10, 8]);
+  roundRect(ctx, rect.x + 6, rect.y + 6, rect.w - 12, rect.h - 12, 12);
+  ctx.stroke();
+  ctx.setLineDash([]);
   ctx.restore();
 }
 
@@ -1038,24 +1106,74 @@ function drawTopStrip(ctx, state) {
     ctx.fillStyle = active ? '#ffd94d' : 'rgba(255,255,255,0.12)';
     roundRect(ctx, button.x, button.y, button.w, button.h, 8);
     ctx.fill();
-    const label = button.id === 'pause' ? (state.paused ? '▶' : 'II') : button.id === 'speed' ? `x${state.speed}` : state.muted ? '✕' : '♪';
+    if (button.id === 'mute') {
+      // A drawn speaker, not a font glyph: the old '♪' rendered
+      // crooked and half-legible in headless Chrome.
+      drawSpeakerIcon(ctx, button.x + button.w / 2, button.y + button.h / 2, state.muted);
+      continue;
+    }
+    const label = button.id === 'pause' ? (state.paused ? '▶' : 'II') : `x${state.speed}`;
     text(ctx, label, button.x + button.w / 2, button.y + button.h / 2 + 1, 18, active ? '#241f2e' : '#f4ead8', 700, 'center');
   }
+}
+
+// Crisp speaker icon drawn with paths: body + cone, sound waves when
+// unmuted, a red X when muted. No font glyph, so it renders the same
+// in every browser.
+function drawSpeakerIcon(ctx, cx, cy, muted) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = '#f4ead8';
+  ctx.fillRect(-11, -4, 6, 8);
+  ctx.beginPath();
+  ctx.moveTo(-5, -8);
+  ctx.lineTo(3, -13);
+  ctx.lineTo(3, 13);
+  ctx.lineTo(-5, 8);
+  ctx.closePath();
+  ctx.fill();
+  if (muted) {
+    ctx.strokeStyle = '#e74c3c';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(7, -11);
+    ctx.lineTo(14, 11);
+    ctx.moveTo(14, -11);
+    ctx.lineTo(7, 11);
+    ctx.stroke();
+  } else {
+    ctx.strokeStyle = '#f4ead8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(5, 0, 8, -Math.PI / 3, Math.PI / 3);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(5, 0, 13, -Math.PI / 3, Math.PI / 3);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawAnnouncement(ctx, state) {
   if (!state.announcement || state.announcementTimer <= 0) return;
   const alpha = clamp(state.announcementTimer, 0, 1);
+  // A second line names the day's ingredient market, so the player
+  // sees the scarce/plentiful types at dawn and can price for them.
+  const note = marketNote(state);
+  const h = note ? 68 : 44;
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.fillStyle = 'rgba(23,20,31,0.92)';
-  roundRect(ctx, 340, TOP_H + 12, 600, 44, 10);
+  roundRect(ctx, 340, TOP_H + 12, 600, h, 10);
   ctx.fill();
   ctx.strokeStyle = '#ffd94d';
   ctx.lineWidth = 2;
-  roundRect(ctx, 340, TOP_H + 12, 600, 44, 10);
+  roundRect(ctx, 340, TOP_H + 12, 600, h, 10);
   ctx.stroke();
   text(ctx, state.announcement, 640, TOP_H + 35, 17, '#ffd94d', 700, 'center');
+  if (note) {
+    text(ctx, `Market today: ${note}`, 640, TOP_H + 58, 13, '#f6d365', 600, 'center');
+  }
   ctx.restore();
 }
 
@@ -1276,7 +1394,10 @@ function drawLedger(ctx, state) {
   y += 10;
   text(ctx, 'COSTS', panel.x + 30, y, 13, '#e74c3c', 700);
   y += 26;
-  text(ctx, 'Ingredients', panel.x + 30, y, 15, '#f4ead8', 400);
+  // The Ingredients line names the day's market when one is running,
+  // so the ledger itself tells why the cost moved.
+  const market = marketNote(state);
+  text(ctx, market ? `Ingredients — ${market}` : 'Ingredients', panel.x + 30, y, 15, '#f4ead8', 400);
   text(ctx, ledger.ingredients > 0 ? `−${money(ledger.ingredients)}` : '—', panel.x + panel.w - 30, y, 15, '#e74c3c', 600, 'right');
   y += 26;
   text(ctx, 'Staff wages', panel.x + 30, y, 15, '#f4ead8', 400);
@@ -1384,7 +1505,11 @@ function drawTitle(ctx, state) {
     { color: '#9b7ed9', name: 'Resto Senja' },
   ];
   for (let i = 0; i < swatches.length; i++) {
-    const sx = 370 + i * 180;
+    // Narrower spacing than the mini stalls below (which sit at x 120,
+    // 280, 1000, 1160), so no swatch label ever touches a mini-stall
+    // roof corner — Gerobak Kopi used to clip WARUNG MIE's right edge
+    // and Resto Senja used to clip TOKO ROTI's left edge.
+    const sx = 415 + i * 150;
     ctx.fillStyle = swatches[i].color;
     roundRect(ctx, sx - 15, 676, 30, 30, 7);
     ctx.fill();
@@ -1440,8 +1565,13 @@ export function draw(ctx, state) {
   // Plots and buildings.
   for (let i = 0; i < state.buildings.length; i++) {
     const building = state.buildings[i];
-    if (building) drawBuilding(ctx, state, building);
-    else drawEmptyPlot(ctx, state, i);
+    if (building) {
+      // The selected occupied plot wears the same yellow dashed border
+      // as a selected empty plot — drawn under the building, so the
+      // name/today chips sit on top of it and it never collides.
+      if (state.selectedPlot === i) drawSelectedBorder(ctx, i);
+      drawBuilding(ctx, state, building);
+    } else drawEmptyPlot(ctx, state, i);
   }
 
   // Queued customers stand at their building; the rest walk the road.
