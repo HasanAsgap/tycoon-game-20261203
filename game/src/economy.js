@@ -1,0 +1,147 @@
+// KEDAI SENJA — money, prices, wages, rent, ledger and net worth.
+// Pure arithmetic over the game state; no drawing, no input here.
+
+import {
+  BUILDING_TYPES, COOK_WAGE, DAILY_RENT, GOAL_NET_WORTH, MAX_LEVEL,
+  REP_PER_STAR_PRICE, SELL_REFUND, UPGRADE_COST_MULT, UPGRADE_PRICE_MULT,
+  UPGRADE_SPEED_MULT, WAITER_WAGE, clamp, money,
+} from './config.js';
+
+// A building's selling price right now: base price, +25% per level above 1,
+// +8% per reputation star above the first, rounded to whole dollars.
+export function salePrice(state, building) {
+  const type = BUILDING_TYPES[building.type];
+  const levelBonus = Math.pow(UPGRADE_PRICE_MULT, building.level - 1);
+  const repBonus = 1 + (state.rep - 1) * REP_PER_STAR_PRICE;
+  return Math.max(1, Math.round(type.price * levelBonus * repBonus));
+}
+
+// How long one serving takes at this building, in seconds.
+export function serveSeconds(building) {
+  const type = BUILDING_TYPES[building.type];
+  const levelSpeed = Math.pow(UPGRADE_SPEED_MULT, building.level - 1);
+  const cookSpeed = building.cooks > 0 ? 2 : 1;
+  return type.serveSeconds / levelSpeed / cookSpeed;
+}
+
+// Serving spots: base spots plus one per waiter.
+export function servingSpots(building) {
+  return BUILDING_TYPES[building.type].spots + building.waiters;
+}
+
+// Cost to raise this building one level (null when already maxed).
+export function upgradeCost(building) {
+  if (building.level >= MAX_LEVEL) return null;
+  const type = BUILDING_TYPES[building.type];
+  return Math.round(type.cost * UPGRADE_COST_MULT * building.level);
+}
+
+// What the player gets back for selling the building (50% of all money
+// sunk into it: base price plus every upgrade paid so far).
+export function sellValue(building) {
+  return Math.round(building.invested * SELL_REFUND);
+}
+
+// Wages owed for one day of staff at this building.
+export function dailyWages(building) {
+  return building.cooks * COOK_WAGE + building.waiters * WAITER_WAGE;
+}
+
+// A building's resale value for net-worth purposes.
+export function buildingValue(building) {
+  return sellValue(building);
+}
+
+// Net worth: cash on hand plus what every building would sell for.
+export function netWorth(state) {
+  let worth = state.money;
+  for (const b of state.buildings) {
+    if (b) worth += buildingValue(b);
+  }
+  return Math.round(worth);
+}
+
+export function goalProgress(state) {
+  return clamp(netWorth(state) / GOAL_NET_WORTH, 0, 1);
+}
+
+// Start a fresh day ledger. Income is recorded per plot as sales land.
+export function newDayLedger(day, condition) {
+  return {
+    day,
+    condition,
+    incomeByPlot: {},
+    incomeTotal: 0,
+    wages: 0,
+    rent: DAILY_RENT,
+    eventNote: '',
+    net: 0,
+    netWorth: 0,
+    customersServed: 0,
+    customersLost: 0,
+  };
+}
+
+export function recordSale(state, plotIndex, amount) {
+  const ledger = state.ledger;
+  ledger.incomeByPlot[plotIndex] = (ledger.incomeByPlot[plotIndex] || 0) + amount;
+  ledger.incomeTotal += amount;
+  ledger.customersServed += 1;
+  state.todayIncome += amount;
+}
+
+export function recordWalkAway(state) {
+  state.ledger.customersLost += 1;
+  state.todayLost += 1;
+}
+
+// Close the day: pay wages and rent, compute net profit and net worth.
+// Returns the finished ledger. Money never goes below zero here; a broke
+// owner with no buildings left faces bankruptcy in main.js.
+export function closeDay(state) {
+  const ledger = state.ledger;
+  let wages = 0;
+  for (const b of state.buildings) {
+    if (b) wages += dailyWages(b);
+  }
+  ledger.wages = wages;
+  ledger.rent = DAILY_RENT;
+  ledger.net = ledger.incomeTotal - wages - DAILY_RENT;
+  state.money = Math.max(0, state.money - wages - DAILY_RENT);
+  ledger.netWorth = netWorth(state);
+  return ledger;
+}
+
+// One-line summary of the finished day, for the ledger screen.
+export function ledgerLines(state, ledger) {
+  const lines = [];
+  for (let i = 0; i < state.buildings.length; i++) {
+    const b = state.buildings[i];
+    const income = ledger.incomeByPlot[i] || 0;
+    if (!b) continue;
+    const type = BUILDING_TYPES[b.type];
+    lines.push({
+      label: `${type.name}  ·  Lv${b.level}  ·  plot ${i + 1}`,
+      amount: income,
+      kind: 'income',
+    });
+  }
+  if (lines.length === 0) {
+    lines.push({ label: 'No buildings open today', amount: 0, kind: 'income' });
+  }
+  let staff = 0;
+  for (const b of state.buildings) {
+    if (b) staff += b.cooks + b.waiters;
+  }
+  lines.push({ label: `Staff wages (${staff} staff)`, amount: -ledger.wages, kind: 'cost' });
+  lines.push({ label: 'Street rent', amount: -ledger.rent, kind: 'cost' });
+  if (ledger.eventNote) {
+    lines.push({ label: ledger.eventNote, amount: 0, kind: 'note' });
+  }
+  return lines;
+}
+
+export function formatLedgerAmount(amount) {
+  if (amount === 0) return '—';
+  return (amount > 0 ? '+' : '−') + money(Math.abs(amount)).slice(0);
+}

@@ -1,134 +1,431 @@
-// Boot and the one loop: input is read every frame, the world advances in fixed 1/60 s steps
-// (several in a slow frame, none in a fast one), and the renderer paints what is there. The game
-// moves between four screens: title, play, paused and game over.
-//
-// ?seed=N fixes the falling pattern. ?shot=start|play|end (with &seed=N) stages that scene
-// instead of running the loop, paints it twice and sets window.__shotReady for a screenshot.
-import { BEST_KEY, LIVES, STEP } from './config.js';
-import { createRandom } from './random.js';
-import { createWorld, EVENT_HIT, EVENT_OVER } from './world.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
+// KEDAI SENJA — game loop, day cycle, state machine and screenshot setups.
+// The only file that knows about the screen, the clock and the win/lose
+// rules; everything else owns one job and is called from here.
 
-/** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
-const MAX_FRAME = 0.25;
-
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+import {
+  DAY_SECONDS, GOAL_NET_WORTH, MAX_DAYS, SPAWN_INTERVAL, START_MONEY,
+  START_REP, makeRng, money,
+} from './config.js';
+import { closeDay, netWorth, newDayLedger, recordSale, salePrice } from './economy.js';
+import {
+  buyBuilding, hireStaff, seatCustomer, sellBuilding, tickServing,
+  upgradeBuilding,
+} from './buildings.js';
+import {
+  leaveHappy, seatPosition, spawnCustomer, sweepCustomers, updateCustomer,
+} from './customers.js';
+import { CONDITIONS, dawnAnnouncement, rollCondition, trafficMultiplier } from './events.js';
+import {
+  isMuted, playChime, playCoin, playPop, playWalkAway, playWin, setMuted,
+  unlockAudio,
+} from './audio.js';
+import { attachInput } from './input.js';
+import { draw } from './render.js';
 
 const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const world = createWorld(createRandom(seed));
-const renderer = createRenderer(canvas);
+const ctx = canvas.getContext('2d');
+const params = new URLSearchParams(window.location.search);
+const seed = Number(params.get('seed') || 7);
+const shot = params.get('shot') || '';
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
+const state = {
+  screen: 'title', // title | play | dayend | win | lose
+  money: START_MONEY,
+  day: 1,
+  time: 0, // global seconds, drives steam and bobbing
+  timeOfDay: 0, // 0 = dawn, 1 = night
+  dayLength: Number(params.get('daylen') || DAY_SECONDS),
+  rep: START_REP,
+  buildings: Array.from({ length: 12 }, () => null),
+  customers: [],
+  coins: [],
+  floats: [],
+  ledger: newDayLedger(1, 'normal'),
+  condition: 'normal',
+  conditionName: CONDITIONS.normal.name,
+  announcement: '',
+  announcementTimer: 0,
+  todayIncome: 0,
+  todayServed: 0,
+  todayLost: 0,
+  paused: false,
+  frozen: false, // screenshot setups freeze the frame without the PAUSED overlay
+  speed: 1,
+  muted: false,
+  selectedPlot: -1,
+  hoverPlot: -1,
+  hoverX: 0,
+  hoverY: 0,
+  spawnTimer: 1.5,
+  criticSpawned: false,
+  rainPhase: 0,
+  endless: false,
+  loseReason: 'bankrupt',
+  rng: makeRng(seed),
+};
+
+// A handle for the playtest driver and for anyone inspecting the game.
+window.KEDAI = { state, version: 'kedai-senja-1.0' };
+
+// ---- day cycle ---------------------------------------------------------------
+
+function startDay(day) {
+  const condition = rollCondition(state.rng);
+  state.condition = condition;
+  state.conditionName = CONDITIONS[condition].name;
+  state.ledger = newDayLedger(day, condition);
+  state.todayIncome = 0;
+  state.todayServed = 0;
+  state.todayLost = 0;
+  state.timeOfDay = 0;
+  state.spawnTimer = 1.2;
+  state.criticSpawned = false;
+  state.announcement = dawnAnnouncement(condition);
+  state.announcementTimer = 4.5;
+  for (const b of state.buildings) {
+    if (b) b.earnedToday = 0;
   }
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score then lasts this visit only.
+function endDay() {
+  const ledger = closeDay(state);
+  const worth = netWorth(state);
+  playChime();
+  if (worth >= GOAL_NET_WORTH) {
+    state.screen = 'win';
+    playWin();
+    return;
   }
+  const hasBuildings = state.buildings.some((b) => b !== null);
+  if (state.money <= 0 && !hasBuildings) {
+    state.loseReason = 'bankrupt';
+    state.screen = 'lose';
+    return;
+  }
+  if (state.day >= MAX_DAYS && !state.endless) {
+    state.loseReason = 'time';
+    state.screen = 'lose';
+    return;
+  }
+  state.screen = 'dayend';
 }
 
-function runShot(name) {
-  const scene = stageShot(name, world);
-  let painted = 0;
-  function paint() {
-    renderer.draw(world.state, scene.screen, scene.best);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
-  }
-  requestAnimationFrame(paint);
+function startGame() {
+  state.money = START_MONEY;
+  state.day = 1;
+  state.rep = START_REP;
+  state.buildings = Array.from({ length: 12 }, () => null);
+  state.customers = [];
+  state.coins = [];
+  state.floats = [];
+  state.selectedPlot = -1;
+  state.paused = false;
+  state.speed = 1;
+  state.endless = false;
+  state.screen = 'play';
+  startDay(1);
 }
 
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
+// ---- serving -------------------------------------------------------------------
 
-  // Screen readers (and anyone watching the page's text) hear the screen changes and each hit.
-  function announce(message) {
-    status.textContent = message;
-  }
-
-  function startGame() {
-    world.reset();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce(`Playing. ${LIVES} lives.`);
-  }
-
-  function endGame() {
-    screen = SCREEN_OVER;
-    if (world.state.score > best) {
-      best = world.state.score;
-      saveBest(best);
-    }
-    announce(`Game over. Score ${world.state.score}. Best ${best}.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
-    }
-  }
-
-  function step() {
-    if (screen === SCREEN_TITLE) {
-      world.step(STEP, 0, true);
-      return;
-    }
-    const events = world.step(STEP, input.direction(), false);
-    if (events & EVENT_OVER) endGame();
-    else if (events & EVENT_HIT) announce(world.state.lives === 1 ? 'Hit. 1 life left.' : `Hit. ${world.state.lives} lives left.`);
-  }
-
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE || screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && (screen === SCREEN_TITLE || screen === SCREEN_PLAY)) {
-        step();
-        accumulator -= STEP;
-      }
-    } else {
-      accumulator = 0;
-    }
-    renderer.draw(world.state, screen, best);
-  }
-
-  // Leaving the tab pauses a running game rather than letting blocks fall unseen.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    }
+function onServed(customer, building) {
+  const base = salePrice(state, building);
+  const price = customer.isVip ? base * 5 : base;
+  building.earnedToday += price;
+  state.money += price;
+  state.todayServed += 1;
+  recordSale(state, building.plot, price);
+  // A coin flies from the customer up to the money counter.
+  state.coins.push({
+    x: customer.x,
+    y: (customer.y || 600) - 30,
+    tx: 150,
+    ty: 36,
+    t: 0,
   });
+  state.floats.push({
+    x: customer.x,
+    y: (customer.y || 600) - 52,
+    text: `+${money(price)}`,
+    life: 1,
+  });
+  playCoin();
+  leaveHappy(state, customer);
+}
 
-  announce('Block Dodger. Press Space or click to start.');
+// ---- actions (wired to input.js) ------------------------------------------------
+
+const actions = {
+  startGame: () => {
+    unlockAudio();
+    startGame();
+  },
+  nextDay: () => {
+    state.day += 1;
+    state.screen = 'play';
+    startDay(state.day);
+  },
+  keepPlaying: () => {
+    state.endless = true;
+    state.day += 1;
+    state.screen = 'play';
+    startDay(state.day);
+  },
+  tryAgain: () => {
+    startGame();
+  },
+  buy: (typeKey) => {
+    if (state.selectedPlot < 0) return;
+    const built = buyBuilding(state, state.selectedPlot, typeKey);
+    if (built) playPop();
+  },
+  upgrade: () => {
+    const b = state.buildings[state.selectedPlot];
+    if (b && upgradeBuilding(state, b)) playPop();
+  },
+  hire: (role) => {
+    const b = state.buildings[state.selectedPlot];
+    if (b && hireStaff(state, b, role)) playPop();
+  },
+  sell: () => {
+    if (state.selectedPlot < 0) return;
+    sellBuilding(state, state.selectedPlot);
+    state.selectedPlot = -1;
+    playPop();
+  },
+  selectPlot: (index) => {
+    state.selectedPlot = state.selectedPlot === index ? -1 : index;
+  },
+  closePanels: () => {
+    state.selectedPlot = -1;
+  },
+  togglePause: () => {
+    state.paused = !state.paused;
+  },
+  toggleSpeed: () => {
+    state.speed = state.speed === 1 ? 2 : 1;
+  },
+  toggleMute: () => {
+    setMuted(!isMuted());
+    state.muted = isMuted();
+  },
+};
+
+attachInput(canvas, state, actions);
+
+// ---- update ----------------------------------------------------------------------
+
+function update(dt) {
+  // A frozen frame (screenshot setup) never advances: coins stay mid-flight.
+  if (state.frozen) return;
+  state.time += dt;
+  state.rainPhase += dt * 40;
+  if (state.announcementTimer > 0) state.announcementTimer -= dt;
+
+  // Coins fly to the money counter; floats rise and fade.
+  for (const coin of state.coins) coin.t += dt * 1.4;
+  state.coins = state.coins.filter((c) => c.t < 1);
+  for (const float of state.floats) {
+    float.y -= dt * 34;
+    float.life -= dt * 0.9;
+  }
+  state.floats = state.floats.filter((f) => f.life > 0);
+
+  if (state.screen !== 'play' || state.paused) return;
+  const scaled = dt * state.speed;
+
+  state.timeOfDay += scaled / state.dayLength;
+  if (state.timeOfDay >= 1) {
+    state.timeOfDay = 1;
+    endDay();
+    return;
+  }
+
+  // Foot traffic: condition, reputation and time of day shape the flow.
+  const traffic = trafficMultiplier(state.condition);
+  const repBonus = 1 + (state.rep - 1) * 0.1;
+  const interval = SPAWN_INTERVAL / traffic / repBonus;
+  state.spawnTimer -= scaled;
+  if (state.spawnTimer <= 0) {
+    state.spawnTimer = interval * (0.7 + state.rng() * 0.6);
+    spawnCustomer(state, false);
+  }
+  // The critic arrives once, mid-day, on critic days.
+  if (state.condition === 'critic' && !state.criticSpawned && state.timeOfDay > 0.4) {
+    state.criticSpawned = true;
+    spawnCustomer(state, true);
+  }
+
+  for (const customer of state.customers) updateCustomer(state, customer, scaled);
+  sweepCustomers(state);
+
+  for (const building of state.buildings) {
+    if (building) tickServing(state, building, scaled, onServed);
+  }
+}
+
+// ---- screenshot setups ------------------------------------------------------------
+// ?shot=title|play|profit|late&seed=N renders a real game state through
+// the game's own builders, so the screenshots are true renders.
+
+function buildForShot(plot, typeKey, level, cooks, waiters) {
+  const saved = state.money;
+  state.money = 100000;
+  const b = buyBuilding(state, plot, typeKey);
+  if (!b) {
+    state.money = saved;
+    return null;
+  }
+  for (let i = 1; i < level; i++) upgradeBuilding(state, b);
+  for (let i = 0; i < cooks; i++) hireStaff(state, b, 'cook');
+  for (let i = 0; i < waiters; i++) hireStaff(state, b, 'waiter');
+  state.money = saved;
+  return b;
+}
+
+function seatShotCustomer(want, plot, slotIndex, progressFrac) {
+  const building = state.buildings[plot];
+  if (!building) return;
+  const customer = spawnCustomer(state, false);
+  customer.want = want;
+  const slot = seatCustomer(building, customer);
+  if (!slot) return;
+  const pos = seatPosition(building, customer.servingSlot);
+  customer.x = pos.x;
+  customer.y = pos.y;
+  customer.state = 'eating';
+  slot.progress = slot.total * progressFrac;
+  void slotIndex;
+}
+
+function applyShot() {
+  if (shot === 'title') {
+    state.screen = 'title';
+    return;
+  }
+  if (shot === 'play') {
+    startGame();
+    state.day = 4;
+    state.money = 1240;
+    state.timeOfDay = 0.55;
+    state.rep = 3.6;
+    state.condition = 'festival';
+    state.conditionName = CONDITIONS.festival.name;
+    state.announcement = '';
+    state.announcementTimer = 0;
+    buildForShot(0, 'coffee', 2, 1, 0);
+    buildForShot(1, 'noodle', 2, 1, 1);
+    buildForShot(2, 'bakery', 1, 0, 1);
+    buildForShot(6, 'coffee', 1, 0, 0);
+    buildForShot(7, 'noodle', 1, 0, 0);
+    state.buildings[0].earnedToday = 86;
+    state.buildings[1].earnedToday = 144;
+    state.buildings[2].earnedToday = 72;
+    state.todayIncome = 302;
+    state.todayServed = 26;
+    state.todayLost = 2;
+    state.ledger.incomeTotal = 302;
+    state.ledger.customersServed = 26;
+    state.ledger.customersLost = 2;
+    seatShotCustomer('coffee', 0, 0, 0.6);
+    seatShotCustomer('noodle', 1, 0, 0.35);
+    seatShotCustomer('noodle', 1, 1, 0.8);
+    seatShotCustomer('bread', 2, 0, 0.5);
+    seatShotCustomer('bread', 2, 1, 0.2);
+    for (let i = 0; i < 6; i++) {
+      const c = spawnCustomer(state, false);
+      c.x = 120 + i * 170;
+      c.y = 600 + (i % 3) * 40;
+      c.state = 'walking';
+      c.dir = i % 2 === 0 ? 1 : -1;
+    }
+    state.coins.push({ x: 700, y: 420, tx: 150, ty: 36, t: 0.3 });
+    state.coins.push({ x: 880, y: 380, tx: 150, ty: 36, t: 0.6 });
+    state.floats.push({ x: 700, y: 400, text: '+$9', life: 0.9 });
+    state.floats.push({ x: 880, y: 360, text: '+$18', life: 0.7 });
+    state.selectedPlot = 3; // empty plot: the build palette stays open
+    state.frozen = true; // freeze the busy moment for the screenshot
+    return;
+  }
+  if (shot === 'profit') {
+    startGame();
+    state.day = 3;
+    state.money = 812;
+    state.timeOfDay = 1;
+    state.condition = 'festival';
+    state.conditionName = CONDITIONS.festival.name;
+    buildForShot(0, 'coffee', 2, 1, 0);
+    buildForShot(1, 'noodle', 1, 0, 1);
+    buildForShot(2, 'bakery', 1, 0, 0);
+    state.todayIncome = 303;
+    state.todayServed = 31;
+    state.todayLost = 2;
+    const ledger = newDayLedger(3, 'festival');
+    ledger.incomeByPlot = { 0: 96, 1: 153, 2: 54 };
+    ledger.incomeTotal = 303;
+    ledger.customersServed = 31;
+    ledger.customersLost = 2;
+    ledger.wages = 10;
+    ledger.rent = 15;
+    ledger.net = 278;
+    ledger.netWorth = netWorth(state);
+    ledger.condition = 'Street Festival!';
+    state.ledger = ledger;
+    state.screen = 'dayend';
+    return;
+  }
+  if (shot === 'late') {
+    startGame();
+    state.day = 13;
+    state.money = 6480;
+    state.timeOfDay = 0.62;
+    state.rep = 4.4;
+    state.condition = 'festival';
+    state.conditionName = CONDITIONS.festival.name;
+    state.announcement = '';
+    state.announcementTimer = 0;
+    buildForShot(0, 'noodle', 2, 1, 1);
+    buildForShot(1, 'coffee', 1, 0, 0);
+    buildForShot(2, 'bakery', 2, 1, 1);
+    buildForShot(6, 'resto', 2, 1, 2);
+    buildForShot(7, 'resto', 1, 0, 1);
+    buildForShot(8, 'bakery', 3, 1, 2);
+    state.buildings[6].earnedToday = 405;
+    state.buildings[7].earnedToday = 225;
+    state.buildings[8].earnedToday = 216;
+    state.todayIncome = 912;
+    state.todayServed = 58;
+    state.todayLost = 1;
+    seatShotCustomer('dinner', 6, 0, 0.5);
+    seatShotCustomer('dinner', 6, 1, 0.75);
+    seatShotCustomer('dinner', 6, 2, 0.3);
+    seatShotCustomer('dinner', 7, 0, 0.6);
+    seatShotCustomer('bread', 8, 0, 0.4);
+    seatShotCustomer('bread', 8, 1, 0.85);
+    for (let i = 0; i < 9; i++) {
+      const c = spawnCustomer(state, false);
+      c.x = 60 + i * 140;
+      c.y = 580 + (i % 3) * 46;
+      c.state = 'walking';
+      c.dir = i % 2 === 0 ? 1 : -1;
+    }
+    state.coins.push({ x: 640, y: 400, tx: 150, ty: 36, t: 0.4 });
+    state.floats.push({ x: 640, y: 380, text: '+$45', life: 0.9 });
+    state.frozen = true;
+    return;
+  }
+}
+
+// ---- loop --------------------------------------------------------------------------
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  update(dt);
+  draw(ctx, state);
   requestAnimationFrame(frame);
 }
 
-if (shot) runShot(shot);
-else runGame();
+applyShot();
+requestAnimationFrame(frame);

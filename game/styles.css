@@ -1,0 +1,40 @@
+/* KEDAI SENJA — page shell styling. The game itself is drawn on canvas;
+   this file only centres the stage and keeps the page quiet. */
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #17141f;
+  color: #f4ead8;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+body {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#stage {
+  width: min(1280px, 100vw);
+  padding: 8px;
+}
+
+#game {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #1d2142;
+  border-radius: 10px;
+  box-shadow: 0 12px 48px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+
+#hint {
+  margin: 8px 2px 0;
+  font-size: 13px;
+  color: #9a93ad;
+  text-align: center;
+}
