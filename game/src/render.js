@@ -4,8 +4,8 @@
 
 import {
   BUILDING_TYPES, BOTTOM_H, DAY_END_HOUR, DAY_START_HOUR, GOAL_NET_WORTH,
-  MAX_LEVEL, PLOT_H, PLOT_W, ROAD_H, ROAD_Y, TOP_H, VIEW_H, VIEW_W,
-  clamp, money, plotRect,
+  MAX_COOKS, MAX_LEVEL, MAX_WAITERS, PLOT_H, PLOT_W, ROAD_H, ROAD_Y, TOP_H,
+  VIEW_H, VIEW_W, clamp, money, plotRect, rushFor,
 } from './config.js';
 import { buildingStatus, freeSpots } from './buildings.js';
 import { goalProgress, netWorth } from './economy.js';
@@ -201,9 +201,19 @@ function drawSky(ctx, state) {
 }
 
 function drawStreet(ctx, state) {
-  // Pavement behind the plots.
-  ctx.fillStyle = '#4a4457';
+  // Dusk pavement: a warm gradient, indigo at the top fading to warm
+  // umber by the road, with a soft amber horizon glow behind the plots.
+  const pave = ctx.createLinearGradient(0, TOP_H, 0, ROAD_Y);
+  pave.addColorStop(0, '#463a56');
+  pave.addColorStop(0.55, '#54404a');
+  pave.addColorStop(1, '#5f4632');
+  ctx.fillStyle = pave;
   ctx.fillRect(0, TOP_H + 4, VIEW_W, 420);
+  const glow = ctx.createLinearGradient(0, TOP_H, 0, TOP_H + 90);
+  glow.addColorStop(0, 'rgba(255, 150, 60, 0.28)');
+  glow.addColorStop(1, 'rgba(255, 150, 60, 0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, TOP_H + 4, VIEW_W, 90);
   // Cobbles.
   ctx.strokeStyle = 'rgba(255,255,255,0.05)';
   ctx.lineWidth = 1;
@@ -213,8 +223,33 @@ function drawStreet(ctx, state) {
     ctx.lineTo(VIEW_W, y);
     ctx.stroke();
   }
-  // Road.
-  ctx.fillStyle = '#2e2a38';
+  // Warm light pools on the pavement in front of upgraded stalls —
+  // the street literally glows where the player invested.
+  for (const b of state.buildings) {
+    if (!b || b.level < 2) continue;
+    const rect = plotRect(b.plot);
+    const cx = rect.x + rect.w / 2;
+    const cy = rect.y + rect.h - 6;
+    const r = b.level >= MAX_LEVEL ? 130 : 105;
+    const alpha = b.level >= MAX_LEVEL ? 0.34 : 0.22;
+    const pool = ctx.createRadialGradient(cx, cy, 8, cx, cy, r);
+    pool.addColorStop(0, `rgba(255, 176, 66, ${alpha})`);
+    pool.addColorStop(1, 'rgba(255, 176, 66, 0)');
+    ctx.fillStyle = pool;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, r, r * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Sidewalk curb along the road edge.
+  ctx.fillStyle = '#7a6248';
+  ctx.fillRect(0, ROAD_Y - 10, VIEW_W, 10);
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.fillRect(0, ROAD_Y - 2, VIEW_W, 2);
+  // Road: warm dark asphalt with amber centre dashes.
+  const road = ctx.createLinearGradient(0, ROAD_Y, 0, ROAD_Y + ROAD_H);
+  road.addColorStop(0, '#3a2b33');
+  road.addColorStop(1, '#241c26');
+  ctx.fillStyle = road;
   ctx.fillRect(0, ROAD_Y, VIEW_W, ROAD_H);
   ctx.fillStyle = '#f6d365';
   for (let x = 20; x < VIEW_W; x += 90) {
@@ -285,24 +320,136 @@ function drawSteam(ctx, x, y, phase) {
   }
 }
 
+// Warm paper lantern with a soft glow: the level-2 marker.
+function drawLantern(ctx, x, y, phase) {
+  const flicker = 0.75 + Math.sin(phase * 1.7 + x) * 0.12;
+  const glow = ctx.createRadialGradient(x, y, 2, x, y, 26);
+  glow.addColorStop(0, `rgba(255, 190, 90, ${0.5 * flicker})`);
+  glow.addColorStop(1, 'rgba(255, 190, 90, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(x, y, 26, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e74c3c';
+  ctx.beginPath();
+  ctx.ellipse(x, y, 8, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f6d365';
+  ctx.fillRect(x - 8, y - 13, 16, 3);
+  ctx.fillRect(x - 8, y + 10, 16, 3);
+  ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(x, y - 13);
+  ctx.lineTo(x, y - 20);
+  ctx.stroke();
+}
+
+// Small chalk menu board on a stand: level 2 and up.
+function drawMenuBoard(ctx, x, y) {
+  ctx.fillStyle = '#3a3348';
+  ctx.fillRect(x - 2, y, 4, 16);
+  ctx.fillStyle = '#241f2e';
+  roundRect(ctx, x - 17, y - 26, 34, 28, 3);
+  ctx.fill();
+  ctx.strokeStyle = '#8e6cc8';
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, x - 17, y - 26, 34, 28, 3);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(244,234,216,0.85)';
+  ctx.lineWidth = 1.5;
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath();
+    ctx.moveTo(x - 12, y - 19 + i * 8);
+    ctx.lineTo(x + 12 - i * 5, y - 19 + i * 8);
+    ctx.stroke();
+  }
+}
+
+// Glowing golden sign text on a fascia: the level-3 marker.
+function drawGoldenSign(ctx, cx, y, labelText, size) {
+  ctx.save();
+  ctx.font = `800 ${size}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.shadowColor = 'rgba(255, 200, 80, 0.9)';
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = '#ffd94d';
+  ctx.fillText(labelText, cx, y);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#fff3c4';
+  ctx.fillText(labelText, cx, y - 1);
+  ctx.restore();
+}
+
+// Wide striped pavilion canopy on two posts, replacing the plain
+// awning at level 3.
+function drawPavilion(ctx, cx, y, w, colorA, colorB) {
+  ctx.fillStyle = '#3a3348';
+  ctx.fillRect(cx - w / 2 - 4, y, 4, 26);
+  ctx.fillRect(cx + w / 2, y, 4, 26);
+  const stripes = 7;
+  const sw = w / stripes;
+  for (let i = 0; i < stripes; i++) {
+    ctx.fillStyle = i % 2 === 0 ? colorA : colorB;
+    ctx.fillRect(cx - w / 2 + i * sw, y - 14, sw, 14);
+    ctx.beginPath();
+    ctx.arc(cx - w / 2 + i * sw + sw / 2, y, sw / 2, 0, Math.PI);
+    ctx.fill();
+  }
+}
+
+// A small round street table with a plate: level 2 gets one, level 3
+// gets two (one each side of the stall front).
+function drawTable(ctx, x, y) {
+  ctx.fillStyle = '#3a3348';
+  ctx.fillRect(x - 1, y - 8, 3, 10);
+  ctx.fillStyle = '#f4ead8';
+  ctx.beginPath();
+  ctx.ellipse(x, y - 9, 13, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#c0392b';
+  ctx.beginPath();
+  ctx.arc(x - 3, y - 11, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f6d365';
+  ctx.beginPath();
+  ctx.arc(x + 4, y - 11, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// Soft smoke puffs drifting up from a chimney or pot: level 3.
+function drawSmoke(ctx, x, y, phase) {
+  for (let i = 0; i < 3; i++) {
+    const p = (phase * 0.35 + i / 3) % 1;
+    const sy = y - p * 34;
+    const sx = x + Math.sin(phase + i * 2) * 5 + p * 8;
+    ctx.fillStyle = `rgba(230, 225, 235, ${0.5 * (1 - p)})`;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 4 + p * 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
 function drawBuilding(ctx, state, building) {
   const rect = plotRect(building.plot);
   const type = BUILDING_TYPES[building.type];
   const cx = rect.x + rect.w / 2;
   const base = rect.y + rect.h - 12;
   const phase = state.time * 2 + building.plot;
-  const gold = building.level >= MAX_LEVEL;
+  const lv = building.level;
+  const gold = lv >= MAX_LEVEL;
 
+  // Level language, shared across types so progress reads at a glance:
+  // Lv1 = plain cart/stand. Lv2 = awning + warm lanterns + menu board
+  // (+ one street table). Lv3 = wide pavilion + glowing golden sign +
+  // steam/smoke + two street tables.
   ctx.save();
   if (building.type === 'coffee') {
-    // Cart body, striped awning, steaming pot, two wheels.
+    // Cart body, steaming pot, two wheels.
     ctx.fillStyle = type.color;
     roundRect(ctx, cx - 48, base - 58, 96, 58, 8);
     ctx.fill();
-    drawAwning(ctx, cx - 56, base - 78, 112, type.awning, type.color);
-    ctx.fillStyle = '#3a3348';
-    ctx.fillRect(cx - 56, base - 78, 4, 22);
-    ctx.fillRect(cx + 52, base - 78, 4, 22);
     ctx.fillStyle = '#d8d2c4';
     ctx.fillRect(cx - 14, base - 92, 28, 16);
     drawSteam(ctx, cx, base - 92, phase);
@@ -311,16 +458,29 @@ function drawBuilding(ctx, state, building) {
     ctx.arc(cx - 28, base, 10, 0, Math.PI * 2);
     ctx.arc(cx + 28, base, 10, 0, Math.PI * 2);
     ctx.fill();
-    if (building.level >= 2) {
-      ctx.fillStyle = '#f6d365';
-      ctx.fillRect(cx - 40, base - 44, 80, 6);
+    if (lv >= 2) {
+      if (lv >= 3) drawPavilion(ctx, cx, base - 78, 128, type.awning, type.color);
+      else drawAwning(ctx, cx - 56, base - 78, 112, type.awning, type.color);
+      ctx.fillStyle = '#3a3348';
+      ctx.fillRect(cx - 56, base - 78, 4, 22);
+      ctx.fillRect(cx + 52, base - 78, 4, 22);
+      drawLantern(ctx, cx - 62, base - 52, phase);
+      drawLantern(ctx, cx + 62, base - 52, phase);
+      drawMenuBoard(ctx, cx + 78, base - 6);
+      drawTable(ctx, cx - 80, base - 2);
+    }
+    if (lv >= 3) {
+      // The golden sign hangs just under the awning, above the seated
+      // customers' heads — never down where they sit and cover it.
+      drawGoldenSign(ctx, cx, base - 62, 'KOPI', 13);
+      drawSmoke(ctx, cx, base - 92, phase);
+      drawTable(ctx, cx + 80, base - 2);
     }
   } else if (building.type === 'noodle') {
-    // Wide stall, red lantern, big bowl sign, steam.
+    // Wide stall, big bowl sign, steam, one red lantern at every level.
     ctx.fillStyle = type.color;
     roundRect(ctx, cx - 68, base - 66, 136, 66, 8);
     ctx.fill();
-    drawAwning(ctx, cx - 76, base - 86, 152, type.awning, type.color);
     ctx.fillStyle = '#e74c3c';
     ctx.beginPath();
     ctx.arc(cx - 82, base - 40, 13, 0, Math.PI * 2);
@@ -334,9 +494,19 @@ function drawBuilding(ctx, state, building) {
     ctx.fill();
     drawCravingIcon(ctx, cx, base - 98, 'noodle', 1.6);
     drawSteam(ctx, cx + 40, base - 66, phase);
-    if (building.level >= 2) {
-      ctx.fillStyle = '#f6d365';
-      ctx.fillRect(cx - 60, base - 50, 120, 6);
+    if (lv >= 2) {
+      if (lv >= 3) drawPavilion(ctx, cx, base - 86, 168, type.awning, type.color);
+      else drawAwning(ctx, cx - 76, base - 86, 152, type.awning, type.color);
+      drawLantern(ctx, cx + 82, base - 52, phase);
+      drawMenuBoard(ctx, cx + 78, base - 6);
+      drawTable(ctx, cx - 80, base - 2);
+    }
+    if (lv >= 3) {
+      // The golden sign hangs just under the awning, above the seated
+      // customers' heads — never down where they sit and cover it.
+      drawGoldenSign(ctx, cx, base - 62, 'MIE AYAM', 12);
+      drawSmoke(ctx, cx + 40, base - 66, phase);
+      drawTable(ctx, cx + 80, base - 2);
     }
   } else if (building.type === 'bakery') {
     // Shopfront, glowing oven window, wheat sign, chimney.
@@ -358,26 +528,45 @@ function drawBuilding(ctx, state, building) {
     ctx.fillStyle = '#f4ead8';
     ctx.fillRect(cx + 14, base - 66, 40, 6);
     ctx.fillRect(cx + 14, base - 54, 40, 6);
-    drawAwning(ctx, cx - 76, base - 100, 152, type.awning, '#e8dcc0');
+    if (lv >= 2) {
+      if (lv >= 3) drawPavilion(ctx, cx, base - 100, 168, type.awning, '#e8dcc0');
+      else drawAwning(ctx, cx - 76, base - 100, 152, type.awning, '#e8dcc0');
+      drawLantern(ctx, cx - 82, base - 60, phase);
+      drawLantern(ctx, cx + 82, base - 60, phase);
+      drawMenuBoard(ctx, cx + 78, base - 6);
+      drawTable(ctx, cx - 80, base - 2);
+    }
     ctx.fillStyle = '#8e6cc8';
     ctx.beginPath();
     ctx.arc(cx - 30, base - 116, 18, 0, Math.PI * 2);
     ctx.fill();
     drawCravingIcon(ctx, cx - 30, base - 116, 'bread', 1.4);
-    if (building.level >= 2) {
-      ctx.fillStyle = type.color;
-      ctx.fillRect(cx - 76, base - 96, 152, 10);
+    if (lv >= 3) {
+      // The golden sign hangs just under the awning, above the seated
+      // customers' heads — never down where they sit and cover it.
+      drawGoldenSign(ctx, cx, base - 62, 'ROTI HANGAT', 11);
+      drawSmoke(ctx, cx + 60, base - 128, phase);
+      drawTable(ctx, cx + 80, base - 2);
     }
   } else {
-    // Resto Senja: tall building, warm windows, terrace tables.
+    // Resto Senja: tall building, warm windows, terrace tables. No
+    // headroom above the roof for a pavilion, so level 3 is carried by
+    // the glowing golden sign in the window gap, brighter windows,
+    // steam over the terrace and extra tables.
     ctx.fillStyle = type.color;
     roundRect(ctx, cx - 78, base - 132, 156, 132, 6);
     ctx.fill();
-    ctx.fillStyle = '#ffd94d';
+    ctx.save();
+    if (lv >= 3) {
+      ctx.shadowColor = 'rgba(255, 210, 110, 0.8)';
+      ctx.shadowBlur = 14;
+    }
+    ctx.fillStyle = lv >= 3 ? '#ffe9a8' : '#ffd94d';
     for (let wx = -58; wx <= 30; wx += 44) {
       ctx.fillRect(cx + wx, base - 112, 30, 34);
       ctx.fillRect(cx + wx, base - 62, 30, 34);
     }
+    ctx.restore();
     ctx.strokeStyle = '#3a2c5a';
     ctx.lineWidth = 2;
     for (let wx = -58; wx <= 30; wx += 44) {
@@ -399,9 +588,16 @@ function drawBuilding(ctx, state, building) {
     ctx.fillStyle = '#3a3348';
     ctx.fillRect(cx - 54, base - 4, 3, 8);
     ctx.fillRect(cx + 52, base - 4, 3, 8);
-    if (building.level >= 2) {
-      ctx.fillStyle = '#e8b64c';
-      ctx.fillRect(cx - 78, base - 132, 156, 8);
+    if (lv >= 2) {
+      drawLantern(ctx, cx - 84, base - 70, phase);
+      drawLantern(ctx, cx + 84, base - 70, phase);
+      drawMenuBoard(ctx, cx - 84, base - 6);
+      drawTable(ctx, cx + 80, base - 2);
+    }
+    if (lv >= 3) {
+      drawGoldenSign(ctx, cx, base - 70, 'RESTO SENJA', 12);
+      drawSmoke(ctx, cx, base - 10, phase);
+      drawTable(ctx, cx - 80, base - 2);
     }
   }
 
@@ -563,14 +759,30 @@ function drawTopStrip(ctx, state) {
   text(ctx, `DAY ${state.day}`, 330, 30, 24, '#f4ead8', 800);
   text(ctx, `of ${30}`, 330, 56, 12, '#9a93ad', 500);
 
-  // Clock: sun arc + time.
+  // Clock: weather icon matches the day (cloud on Rainy days, star on
+  // Critic Visit, sun/moon otherwise — never a bright sun in the rain),
+  // then the time and the day's condition in short.
   const hours = DAY_START_HOUR + state.timeOfDay * (DAY_END_HOUR - DAY_START_HOUR);
   const hh = Math.floor(hours);
   const mm = Math.floor((hours - hh) * 60);
   const clock = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
-  text(ctx, state.timeOfDay < 0.75 ? '☀' : '☾', 430, 30, 22, '#ffd94d', 400, 'center');
+  const weatherIcon = state.condition === 'rain' ? '☁' : state.condition === 'critic' ? '★' : state.timeOfDay < 0.75 ? '☀' : '☾';
+  const weatherColor = state.condition === 'rain' ? '#a8c8e8' : '#ffd94d';
+  text(ctx, weatherIcon, 430, 30, 22, weatherColor, 400, 'center');
   text(ctx, clock, 458, 30, 22, '#f4ead8', 700);
-  text(ctx, state.conditionName, 430, 56, 12, '#f6d365', 600);
+  const conditionShort = { normal: 'Normal', rain: 'Rainy', festival: 'Festival', critic: 'Critic' }[state.condition] || 'Normal';
+  text(ctx, conditionShort, 524, 30, 12, '#f6d365', 600);
+  // Time-of-day rush tag under the clock: the morning coffee rush and
+  // the evening dinner rush tell the player what the street craves now.
+  const rush = rushFor(state.timeOfDay);
+  if (rush.label) {
+    ctx.font = `700 11px ${FONT}`;
+    const tagW = ctx.measureText(rush.label).width + 20;
+    ctx.fillStyle = '#e8a33d';
+    roundRect(ctx, 430, 46, tagW, 20, 10);
+    ctx.fill();
+    text(ctx, rush.label, 430 + tagW / 2, 56, 11, '#241f2e', 700, 'center');
+  }
 
   // Reputation stars.
   for (let i = 0; i < 5; i++) {
@@ -625,7 +837,8 @@ function drawAnnouncement(ctx, state) {
 // ---- bottom panels --------------------------------------------------------------
 
 function drawPalette(ctx, state) {
-  ctx.fillStyle = 'rgba(23,20,31,0.96)';
+  // Fully opaque: the footer ticker must never bleed through the panel.
+  ctx.fillStyle = '#17141f';
   roundRect(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, 12);
   ctx.fill();
   ctx.strokeStyle = '#ffd94d';
@@ -658,7 +871,8 @@ function drawPalette(ctx, state) {
 
 function drawBuildingPanel(ctx, state, building) {
   const status = buildingStatus(state, building);
-  ctx.fillStyle = 'rgba(23,20,31,0.96)';
+  // Fully opaque: the footer ticker must never bleed through the panel.
+  ctx.fillStyle = '#17141f';
   roundRect(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, 12);
   ctx.fill();
   ctx.strokeStyle = '#ffd94d';
@@ -671,10 +885,14 @@ function drawBuildingPanel(ctx, state, building) {
   text(ctx, `invested ${money(building.invested)} — sell back for ${money(status.sellValue)}`, PANEL.x + 20, PANEL.y + 88, 14, '#8fe3b0', 600);
 
   const buttons = panelButtons();
+  const cookMaxed = status.cooks >= MAX_COOKS;
+  const waiterMaxed = status.waiters >= MAX_WAITERS;
   const labels = [
     { id: 'upgrade', title: status.upgradeCost === null ? 'MAX LEVEL' : `UPGRADE ${money(status.upgradeCost)}`, sub: status.upgradeCost === null ? 'fully upgraded' : '+60% speed · +25% price' },
-    { id: 'cook', title: 'HIRE COOK', sub: `${money(6)}/day · 2x speed` },
-    { id: 'waiter', title: 'HIRE WAITER', sub: `${money(4)}/day · +1 spot` },
+    // Maxed staff say so outright, in green, so a maxed hire never
+    // reads as merely unaffordable.
+    { id: 'cook', title: cookMaxed ? 'MAXED (1/1)' : 'HIRE COOK', sub: cookMaxed ? 'cook hired · 2x speed' : `${money(6)}/day · 2x speed` },
+    { id: 'waiter', title: waiterMaxed ? 'MAXED (2/2)' : 'HIRE WAITER', sub: waiterMaxed ? '2 waiters hired · +2 spots' : `${money(4)}/day · +1 spot` },
     { id: 'sell', title: `SELL ${money(status.sellValue)}`, sub: '50% refund' },
     { id: 'close', title: 'CLOSE', sub: 'Esc' },
   ];
@@ -682,17 +900,18 @@ function drawBuildingPanel(ctx, state, building) {
     const b = buttons[i];
     const label = labels[i];
     let enabled = true;
+    let maxed = false;
     if (label.id === 'upgrade') enabled = status.upgradeCost !== null && state.money >= status.upgradeCost;
-    if (label.id === 'cook') enabled = status.cooks < 1;
-    if (label.id === 'waiter') enabled = status.waiters < 2;
-    ctx.fillStyle = enabled ? (label.id === 'sell' ? 'rgba(231,76,60,0.25)' : 'rgba(255,217,77,0.2)') : 'rgba(255,255,255,0.05)';
+    if (label.id === 'cook') { enabled = !cookMaxed; maxed = cookMaxed; }
+    if (label.id === 'waiter') { enabled = !waiterMaxed; maxed = waiterMaxed; }
+    ctx.fillStyle = maxed ? 'rgba(46,204,113,0.22)' : enabled ? (label.id === 'sell' ? 'rgba(231,76,60,0.25)' : 'rgba(255,217,77,0.2)') : 'rgba(255,255,255,0.05)';
     roundRect(ctx, b.x, b.y, b.w, b.h, 8);
     ctx.fill();
-    ctx.strokeStyle = enabled ? '#ffd94d' : 'rgba(255,255,255,0.15)';
+    ctx.strokeStyle = maxed ? '#2ecc71' : enabled ? '#ffd94d' : 'rgba(255,255,255,0.15)';
     ctx.lineWidth = 1.5;
     roundRect(ctx, b.x, b.y, b.w, b.h, 8);
     ctx.stroke();
-    text(ctx, label.title, b.x + b.w / 2, b.y + 18, 14, enabled ? '#f4ead8' : '#8a8496', 700, 'center');
+    text(ctx, label.title, b.x + b.w / 2, b.y + 18, 14, maxed ? '#8fe3b0' : enabled ? '#f4ead8' : '#8a8496', 700, 'center');
     text(ctx, label.sub, b.x + b.w / 2, b.y + 38, 11, '#b8b2c4', 400, 'center');
   }
 }
@@ -824,6 +1043,56 @@ function drawLedger(ctx, state) {
 
 function drawTitle(ctx, state) {
   drawSky(ctx, { ...state, timeOfDay: 0.35 });
+  // A drawn street vignette behind the title: mini stalls with awnings
+  // and lanterns at the left and right edges, string lights overhead,
+  // a few customers strolling along the bottom — the title sits over a
+  // street that is already alive, not a flat gradient.
+  const phase = state.time * 2;
+  ctx.strokeStyle = 'rgba(244,234,216,0.7)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, 84);
+  ctx.quadraticCurveTo(640, 128, VIEW_W, 84);
+  ctx.stroke();
+  const bulbColors = ['#ffd94d', '#e74c3c', '#2ecc71', '#3498db'];
+  for (let i = 0; i < 20; i++) {
+    const bx = (i + 0.5) * (VIEW_W / 20);
+    const by = 84 + Math.sin((i / 20) * Math.PI) * 40;
+    ctx.fillStyle = bulbColors[i % bulbColors.length];
+    ctx.beginPath();
+    ctx.arc(bx, by, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const miniStalls = [
+    { x: 120, color: '#2e8b8b', awning: '#f4ead8', sign: 'KOPI' },
+    { x: 280, color: '#c0392b', awning: '#f6d365', sign: 'MIE' },
+    { x: 1000, color: '#d98e32', awning: '#8e6cc8', sign: 'ROTI' },
+    { x: 1160, color: '#5b4a8a', awning: '#e8b64c', sign: 'SENJA' },
+  ];
+  for (const stall of miniStalls) {
+    const bx = stall.x - 60;
+    const by = 700;
+    ctx.fillStyle = stall.color;
+    roundRect(ctx, bx, by, 120, 72, 6);
+    ctx.fill();
+    drawAwning(ctx, bx - 8, by - 18, 136, stall.awning, stall.color);
+    drawLantern(ctx, bx - 4, by + 20, phase + stall.x);
+    drawLantern(ctx, bx + 124, by + 20, phase + stall.x);
+    ctx.fillStyle = '#ffd94d';
+    ctx.font = `800 13px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(stall.sign, stall.x, by + 36);
+  }
+  const strollers = [
+    { x: 200, shirt: '#e74c3c', hat: 'cap' },
+    { x: 420, shirt: '#3498db', hat: 'beanie' },
+    { x: 880, shirt: '#2ecc71', hat: 'wide' },
+    { x: 1080, shirt: '#f39c12', hat: 'none' },
+  ];
+  for (const s of strollers) {
+    drawFigure(ctx, s.x, 786 + Math.sin(phase + s.x) * 1.5, s.shirt, '#e0ac69', s.hat, 1, false);
+  }
   // A quiet street silhouette behind the title.
   ctx.fillStyle = 'rgba(23,20,31,0.55)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -925,13 +1194,19 @@ export function draw(ctx, state) {
     drawCustomer(ctx, state, customer);
   }
 
-  drawCoinsAndFloats(ctx, state);
+  // Coins and +$ floats draw above the top strip, so a coin visibly
+  // arrives at the money counter and a float rising above a plot's top
+  // gutter is never cut off by the strip.
   drawTopStrip(ctx, state);
+  drawCoinsAndFloats(ctx, state);
   drawAnnouncement(ctx, state);
 
-  // Bottom ticker, bright enough to read on the dark strip.
-  text(ctx, `Today so far: +${money(state.todayIncome)} income · ${state.todayServed} served · ${state.todayLost} walked away`, 20, VIEW_H - 30, 14, '#e9e4f2', 500);
-  text(ctx, state.paused ? 'PAUSED — Space to resume' : state.speed === 2 ? 'SPEED x2 — F for normal' : 'Click a plot to build · 1–4 pick a business · Esc closes panels', 760, VIEW_H - 30, 13, '#c9c2d6', 400, 'right');
+  // Bottom ticker — hidden while a panel is open, so no hint text can
+  // bleed through the panel above it.
+  if (state.selectedPlot < 0) {
+    text(ctx, `Today so far: +${money(state.todayIncome)} income · ${state.todayServed} served · ${state.todayLost} walked away`, 20, VIEW_H - 30, 14, '#e9e4f2', 500);
+    text(ctx, state.paused ? 'PAUSED — Space to resume' : state.speed === 2 ? 'SPEED x2 — F for normal' : 'Click a plot to build · 1–4 pick a business · Esc closes panels', 760, VIEW_H - 30, 13, '#c9c2d6', 400, 'right');
+  }
   if (state.paused) {
     ctx.fillStyle = 'rgba(10,8,16,0.45)';
     ctx.fillRect(0, TOP_H, VIEW_W, VIEW_H - TOP_H - BOTTOM_H);

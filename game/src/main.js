@@ -73,7 +73,7 @@ function startDay(day) {
   const condition = rollCondition(state.rng);
   state.condition = condition;
   state.conditionName = CONDITIONS[condition].name;
-  state.ledger = newDayLedger(day, condition);
+  state.ledger = newDayLedger(day, CONDITIONS[condition].name);
   state.todayIncome = 0;
   state.todayServed = 0;
   state.todayLost = 0;
@@ -138,6 +138,8 @@ function onServed(customer, building) {
   recordSale(state, building, price);
   // The coin and the +$ float anchor to the SELLING BUILDING — its
   // roofline gutter — never to the customer, who has already walked off.
+  // The float starts just ABOVE the plot's top gutter and rises from
+  // there, so it never covers the stall's sign or the name/today chips.
   const rect = plotRect(building.plot);
   const cx = rect.x + rect.w / 2;
   state.coins.push({
@@ -149,7 +151,7 @@ function onServed(customer, building) {
   });
   state.floats.push({
     x: cx,
-    y: rect.y + 28,
+    y: rect.y - 4,
     text: `+${money(price)}`,
     life: 1,
   });
@@ -346,11 +348,13 @@ function applyShot() {
       c.dir = i % 2 === 0 ? 1 : -1;
     }
     // Coins and +$ floats sit above the stalls that earned them
-    // (plot 1 noodle, cx 326; plot 2 bakery, cx 535), never over empty plots.
+    // (plot 1 noodle, cx 326; plot 2 bakery, cx 535), just above the
+    // plots' top gutters (row 1 plots start at y 92), never over
+    // empty plots and never over a stall's sign.
     state.coins.push({ x: 326, y: 132, tx: 150, ty: 36, t: 0.3 });
     state.coins.push({ x: 535, y: 132, tx: 150, ty: 36, t: 0.6 });
-    state.floats.push({ x: 326, y: 120, text: '+$9', life: 0.9 });
-    state.floats.push({ x: 535, y: 120, text: '+$18', life: 0.7 });
+    state.floats.push({ x: 326, y: 88, text: '+$9', life: 0.9 });
+    state.floats.push({ x: 535, y: 88, text: '+$18', life: 0.7 });
     state.selectedPlot = 3; // empty plot: the build palette stays open
     state.frozen = true; // freeze the busy moment for the screenshot
     return;
@@ -365,19 +369,20 @@ function applyShot() {
     buildForShot(0, 'coffee', 2, 1, 0);
     buildForShot(1, 'noodle', 1, 0, 1);
     buildForShot(2, 'bakery', 1, 0, 0);
-    state.todayIncome = 303;
+    state.todayIncome = 226;
     state.todayServed = 31;
     state.todayLost = 2;
     const ledger = newDayLedger(3, 'normal');
-    ledger.incomeByPlot = { 0: 96, 1: 153, 2: 54 };
-    ledger.incomeTotal = 303;
-    // 21 coffees x $1 + 17 bowls x $2 + 3 loaves x $4 = $67 ingredients.
-    ledger.ingredients = 67;
+    ledger.incomeByPlot = { 0: 64, 1: 108, 2: 54 };
+    ledger.incomeTotal = 226;
+    // 16 coffees x $1 + 12 bowls x $2 + 3 loaves x $4 = $52 ingredients.
+    // Morning coffee rush: more cups than bowls before midday.
+    ledger.ingredients = 52;
     ledger.customersServed = 31;
     ledger.customersLost = 2;
     ledger.wages = 10;
     ledger.rent = 27; // $15 base + $4 upkeep x 3 buildings
-    ledger.net = 199;
+    ledger.net = 137;
     ledger.netWorth = netWorth(state);
     ledger.condition = 'Normal Day';
     state.ledger = ledger;
@@ -385,10 +390,13 @@ function applyShot() {
     return;
   }
   if (shot === 'panel') {
+    // Restaged at Day 15, net worth $6,300 — 63% of the $10,000 goal
+    // (money $1,500 + sell value $4,800) — mid-run, not nearly won.
+    // Evening (18:00) so the EVENING DINNER RUSH tag shows by the clock.
     startGame();
-    state.day = 9;
-    state.money = 3420;
-    state.timeOfDay = 0.5;
+    state.day = 15;
+    state.money = 1500;
+    state.timeOfDay = 0.75;
     state.rep = 4.1;
     state.condition = 'critic';
     state.conditionName = CONDITIONS.critic.name;
@@ -429,10 +437,11 @@ function applyShot() {
       c.dir = i % 2 === 0 ? 1 : -1;
     }
     // +$ floats above the stalls that earned them (plot 6 resto, cx 117;
-    // plot 8 bakery, cx 535; row 2 plots start at y 300).
+    // plot 8 bakery, cx 535), just above the row-2 plots' top gutters
+    // (row 2 plots start at y 300).
     state.coins.push({ x: 117, y: 340, tx: 150, ty: 36, t: 0.4 });
-    state.floats.push({ x: 117, y: 328, text: '+$45', life: 0.9 });
-    state.floats.push({ x: 535, y: 328, text: '+$18', life: 0.8 });
+    state.floats.push({ x: 117, y: 296, text: '+$45', life: 0.9 });
+    state.floats.push({ x: 535, y: 296, text: '+$18', life: 0.8 });
     state.selectedPlot = 6; // built plot: the upgrade / hire / sell panel stays open
     state.frozen = true;
     return;

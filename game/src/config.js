@@ -143,6 +143,41 @@ export const CRAVINGS = {
   dinner: { label: 'dinner', weight: 0.18 },
 };
 
+// Time-of-day demand: the day runs 06:00–22:00, so timeOfDay 0..1 maps
+// onto 16 hours. Morning (06:00–10:00, t < 0.25) is a coffee-and-bread
+// rush; evening (17:00–22:00, t >= 0.6875) is a noodle-and-dinner rush;
+// midday is even. The multipliers shape the craving MIX (spawn rate is
+// untouched), so a street with only one food type wastes half its day
+// while a balanced street sells into every rush.
+export const RUSH = {
+  morning: {
+    until: 0.25,
+    label: 'MORNING COFFEE RUSH',
+    weights: { coffee: 1.6, bread: 1.6, noodle: 0.7, dinner: 0.7 },
+  },
+  midday: {
+    until: 0.6875,
+    label: '',
+    weights: { coffee: 1, bread: 1, noodle: 1, dinner: 1 },
+  },
+  evening: {
+    until: 1.01,
+    label: 'EVENING DINNER RUSH',
+    weights: { coffee: 0.8, bread: 0.8, noodle: 1.6, dinner: 1.6 },
+  },
+};
+
+export function rushFor(timeOfDay) {
+  if (timeOfDay < RUSH.morning.until) return { key: 'morning', ...RUSH.morning };
+  if (timeOfDay < RUSH.midday.until) return { key: 'midday', ...RUSH.midday };
+  return { key: 'evening', ...RUSH.evening };
+}
+
+// One craving's effective weight right now: base weight times the rush.
+export function cravingWeight(want, timeOfDay) {
+  return CRAVINGS[want].weight * rushFor(timeOfDay).weights[want];
+}
+
 // Seeded generator (mulberry32): same seed, same spawn order and same
 // day-condition rolls, so a run can be replayed exactly.
 export function makeRng(seed) {

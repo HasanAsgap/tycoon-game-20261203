@@ -5,7 +5,8 @@
 
 import {
   BUILDING_TYPES, CRAVINGS, MAX_QUEUE_PER_BUILDING, QUEUE_PATIENCE,
-  ROAD_Y, SERVE_WALK_SPEED, WALK_SPEED, clamp, pickWeighted, plotRect,
+  ROAD_Y, SERVE_WALK_SPEED, WALK_SPEED, clamp, cravingWeight, pickWeighted,
+  plotRect,
 } from './config.js';
 import { freeSpots, seatCustomer } from './buildings.js';
 import { recordWalkAway } from './economy.js';
@@ -42,15 +43,18 @@ export function createCustomer(rng, want, isVip) {
 }
 
 // Pick a craving. Slightly favour foods the street already sells, so a
-// new owner is not punished for having only one cart.
+// new owner is not punished for having only one cart — but the weights
+// follow the time of day (morning coffee/bread rush, evening noodle/
+// dinner rush), so the mix visibly shifts as the clock moves and a
+// balanced street sells into every rush.
 export function rollCraving(rng, state) {
   const sold = new Set();
   for (const b of state.buildings) if (b) sold.add(BUILDING_TYPES[b.type].want);
+  const entries = Object.keys(CRAVINGS).map((key) => ({ key, weight: cravingWeight(key, state.timeOfDay) }));
   if (sold.size > 0 && rng() < 0.55) {
-    const keys = [...sold];
-    return keys[Math.floor(rng() * keys.length)];
+    const soldEntries = entries.filter((e) => sold.has(e.key));
+    return pickWeighted(rng, soldEntries);
   }
-  const entries = Object.keys(CRAVINGS).map((key) => ({ key, weight: CRAVINGS[key].weight }));
   return pickWeighted(rng, entries);
 }
 
